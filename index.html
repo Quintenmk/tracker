@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#101311">
+    <meta name="description" content="Log your Push, Pull and Legs workouts offline.">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Tracker">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./icons/workout-192.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/workout-180.png">
+    <link rel="apple-touch-startup-image" href="./icons/splash-750x1334.png" media="(device-width:375px) and (device-height:667px) and (-webkit-device-pixel-ratio:2) and (orientation:portrait)">
+    <link rel="apple-touch-startup-image" href="./icons/splash-1125x2436.png" media="(device-width:375px) and (device-height:812px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)">
+    <link rel="apple-touch-startup-image" href="./icons/splash-1170x2532.png" media="(device-width:390px) and (device-height:844px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)">
+    <link rel="apple-touch-startup-image" href="./icons/splash-1179x2556.png" media="(device-width:393px) and (device-height:852px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)">
+    <link rel="apple-touch-startup-image" href="./icons/splash-1290x2796.png" media="(device-width:430px) and (device-height:932px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)">
+    <link rel="apple-touch-startup-image" href="./icons/splash-1320x2868.png" media="(device-width:440px) and (device-height:956px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)">
+    <link rel="stylesheet" href="./styles.css">
+    <title>Tracker</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <a class="wordmark" href="./" aria-label="Tracker home">
+        <img src="./icons/workout-192.png" alt="" width="32" height="32">
+        Tracker
+      </a>
+      <div class="device-status">
+        <span class="offline" id="offline-state" role="status">Preparing offline</span>
+        <span class="save-state" id="save-state" role="status" aria-live="polite">Opening saved data</span>
+      </div>
+    </header>
+    <main id="app"><p>Opening workout tracker…</p></main>
+    <output id="action-status" class="action-status" role="status" hidden></output>
+    <aside id="update-notice" hidden aria-label="Tracker update"></aside>
+    <nav id="navigation" aria-label="Main"></nav>
+    <noscript>Enable JavaScript to log and save workouts on this device.</noscript>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

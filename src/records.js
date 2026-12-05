@@ -1,0 +1,398 @@
+import { createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
+
+const FORMAT = "workout-tracker-backup";
+const VERSION = 1;
+const VARIABLES = new Map(createState().settings.variables.map((entry) => [entry.id, entry]));
+const TEST_UNITS = new Map([["run-1000m", "s"], ["pull-ups", "reps"], ["long-jump", "cm"], ["sprint-50m", "s"]]);
+const EFFORT_STATUSES = ["completed", "modified", "skipped"];
+const SET_STATUSES = [...EFFORT_STATUSES, "not-recorded", "missing"];
+const RUN_STATUSES = [...SET_STATUSES, "partial"];
+const DECISION_STATUSES = ["pending", "accepted", "declined", "superseded"];
+
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const string = value => typeof value === "string";
+const text = value => string(value) && value.length > 0;
+const number = value => Number.isFinite(value) && value >= 0;
+const positive = value => number(value) && value > 0;
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const ordinal = value => count(value) && value > 0;
+const bool = value => typeof value === "boolean";
+const optional = (value, check) => value == null || check(value);
+const unique = values => new Set(values).size === values.length;
+const timestamp = value => string(value) && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+const calendarDate = value => string(value) && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+function requireRecord(valid, description) {
+  if (!valid) throw new RangeError(`Invalid workout backup or edit: ${description}.`);
+}
+
+function records(rows, predicate, description) {
+  requireRecord(Array.isArray(rows) && rows.every(item => object(item) && predicate(item)), description);
+}
+
+function range(value, check = count) {
+  return object(value) && check(value.min) && check(value.max) && value.min <= value.max
+    && optional(value.aim, aim => check(aim) && aim >= value.min && aim <= value.max);
+}
+
+function setting(value) {
+  const expected = VARIABLES.get(value.id);
+  return expected && text(value.name) && value.unit === expected.unit && value.basis === expected.basis
+    && optional(value.value, value.unit === "kg" ? number : positive) && value.value !== undefined
+    && optional(value.step, positive)
+    && optional(value.availableKg, list => Array.isArray(list) && list.every(number) && unique(list))
+    && optional(value.availableCm, list => Array.isArray(list) && list.every(positive) && unique(list));
+}
+
+function settings(variables) {
+  records(variables, setting, "variable units or values");
+  requireRecord(variables.length === VARIABLES.size && unique(variables.map(value => value.id)), "variable IDs");
+}
+
+function load(value, units = ["kg", "lb"]) {
+  return object(value) && units.includes(value.unit) && optional(value.value, number)
+    && value.value !== undefined && optional(value.basis, string);
+}
+
+function flags(record, fields) {
+  return fields.every(field => optional(record[field], bool));
+}
+
+function metrics(record, decimal, integer = []) {
+  return decimal.every(field => optional(record[field], number))
+    && integer.every(field => optional(record[field], count));
+}
+
+function runEntry(entry) {
+  return EFFORT_STATUSES.includes(entry.status) && text(entry.plannedSegmentId)
+    && metrics(entry, ["distanceM", "speedKmh", "inclinePct", "elapsedS", "durationS"])
+    && flags(entry, ["stopped", "slowed", "heldRails", "attemptedAsPrescribed", "valid"])
+    && optional(entry.venue, string) && optional(entry.reason, string);
+}
+
+function actualRun(run, plan) {
+  requireRecord(object(run) && RUN_STATUSES.includes(run.status), "run status");
+  requireRecord(optional(run.scope, scope => scope === "whole-run") && optional(run.reason, string), "run scope or reason");
+  const ids = new Set(plan.segments.map(item => item.id));
+  const segments = run.segments ?? [];
+  records(segments, runEntry, "recorded run measurements");
+  const segmentIds = segments.map(entry => entry.plannedSegmentId);
+  const confirmation = run.asPlannedConfirmation;
+  const confirmed = confirmation?.plannedSegmentIds ?? [];
+  if (confirmation != null) {
+    requireRecord(object(confirmation) && bool(confirmation.confirmed) && Array.isArray(confirmation.plannedSegmentIds)
+      && confirmed.every(id => plan.segments.some(segment => segment.id === id
+        && ["warm-up", "recovery", "cool-down"].includes(segment.kind))), "run confirmation links");
+  }
+  const replacement = run.replacement;
+  const covers = replacement?.covers ?? [];
+  if (replacement != null) {
+    requireRecord(object(replacement) && replacement.status === "modified" && Array.isArray(replacement.covers)
+      && covers.length > 0 && metrics(replacement, ["distanceM", "speedKmh", "inclinePct", "durationS"])
+      && optional(replacement.activity, string) && optional(replacement.reason, string), "replacement run");
+  }
+  const linked = [...segmentIds, ...confirmed, ...covers];
+  requireRecord(unique(linked) && linked.every(id => ids.has(id)), "run segment links");
+  requireRecord(run.scope !== "whole-run" || (run.status === "skipped" && linked.length === 0), "whole-run skip scope");
+}
+
+function actualSide(value) {
+  return object(value) && optional(value.load, load) && optional(value.reps, count)
+    && optional(value.status, status => SET_STATUSES.includes(status)) && optional(value.reason, string);
+}
+
+function liftEntry(set) {
+  return ordinal(set.ordinal) && SET_STATUSES.includes(set.status)
+    && optional(set.reason, string) && optional(set.note, string)
+    && optional(set.exercise, text) && optional(set.equipment, text)
+    && optional(set.load, load)
+    && optional(set.sides, sides => object(sides) && Object.keys(sides).every(side =>
+      ["left", "right"].includes(side) && actualSide(sides[side])))
+    && metrics(set, ["holdS", "loweringS", "assistanceKg", "heightCm", "restS"], ["reps", "qualifyingReps"])
+    && (set.reps == null || set.qualifyingReps == null || set.qualifyingReps <= set.reps)
+    && flags(set, ["formBreakFlag", "userModified"])
+    && optional(set.landingFlags, entries => Array.isArray(entries) && entries.every(flag =>
+      object(flag) && ordinal(flag.jump) && ["hard", "unstable"].includes(flag.kind) && optional(flag.heightCm, number))
+      && unique(entries.map(flag => flag.jump)))
+    && optional(set.negatives, entries => Array.isArray(entries) && entries.every(rep =>
+      object(rep) && optional(rep.loweringS, number) && optional(rep.formClean, bool)));
+}
+
+function actualExercises(entries, exercises) {
+  records(entries, entry => text(entry.exerciseId) && flags(entry, ["formConfirmation", "landingConfirmation"]), "recorded exercise IDs");
+  requireRecord(entries.length === exercises.length && unique(entries.map(entry => entry.exerciseId)), "recorded exercise IDs");
+  for (const entry of entries) {
+    const plan = exercises.find(exercise => exercise.id === entry.exerciseId);
+    requireRecord(plan, "recorded exercise reference");
+    records(entry.sets, liftEntry, "set values or units");
+    requireRecord(unique(entry.sets.map(set => set.ordinal)), "set positions");
+    for (const set of entry.sets) {
+      if (set.ordinal <= plan.setCount) {
+        requireRecord(plan.sets.some(item => item.id === set.plannedSetId && item.ordinal === set.ordinal), "planned set reference");
+      } else requireRecord(!plan.sets.some(item => item.id === set.plannedSetId), "extra set reference");
+    }
+  }
+}
+
+function testAttempt(test) {
+  return TEST_UNITS.has(test.kind) && EFFORT_STATUSES.includes(test.status)
+    && optional(test.date, calendarDate) && optional(test.venue, string) && optional(test.valid, bool)
+    && metrics(test, ["elapsedS", "distanceCm", "distanceM", "inclinePct"], ["strictReps"]);
+}
+
+function testSummary(test) {
+  return TEST_UNITS.get(test.kind) === test.unit && text(test.name) && calendarDate(test.date)
+    && (test.kind === "pull-ups" ? count(test.value) : positive(test.value))
+    && optional(test.attemptCount, ordinal) && optional(test.score, score => count(score) && score <= 100)
+    && optional(test.grade, string);
+}
+
+function actualMeasurements(actual, snapshot) {
+  requireRecord(object(actual) && object(actual.pain)
+    && optional(actual.pain.reported, bool) && optional(actual.pain.location, string)
+    && optional(actual.pain.relatedItem, string) && optional(actual.pain.onset, string)
+    && optional(actual.notes, string) && optional(actual.effort, effort => ordinal(effort) && effort <= 10)
+    && optional(actual.bodyweightKg, positive), "session measurements");
+  actualRun(actual.run, snapshot.run);
+  actualExercises(actual.exercises, snapshot.exercises);
+  records(actual.tests, testAttempt, "test attempts");
+}
+
+function validateSnapshot(snapshot) {
+  requireRecord(object(snapshot) && [1, 2, 3].includes(snapshot.pullUpPhase), "session plan snapshot");
+  settings(snapshot.variables);
+  const run = snapshot.run;
+  requireRecord(object(run) && ["intervals", "test"].includes(run.mode) && number(run.inclinePct), "run plan");
+  records(run.segments, segment => text(segment.id) && ["warm-up", "interval", "recovery", "cool-down", "test"].includes(segment.kind)
+    && metrics(segment, ["distanceM", "speedKmh", "inclinePct", "durationS", "approxSpeedKmh"], ["ordinal"])
+    && optional(segment.speedRangeKmh, value => range(value, number))
+    && optional(segment.durationRangeS, value => range(value, number)), "planned run segments");
+  requireRecord(unique(run.segments.map(item => item.id)) && run.segments.length > 0, "planned run IDs");
+  records(snapshot.exercises, plan => text(plan.id) && text(plan.name) && text(plan.equipment) && ordinal(plan.setCount)
+    && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => VARIABLES.has(id))
+    && optional(plan.target, target => load(target, ["kg", "cm", "s"])), "exercise prescriptions");
+  requireRecord(unique(snapshot.exercises.map(item => item.id)) && snapshot.exercises.length > 0, "planned exercise IDs");
+  for (const plan of snapshot.exercises) {
+    records(plan.sets, (set) => text(set.id) && ordinal(set.ordinal), "planned set values");
+    requireRecord(plan.sets.length === plan.setCount && unique(plan.sets.map(set => set.id))
+      && plan.sets.every((set, index) => set.ordinal === index + 1), "planned set IDs");
+    if (plan.alternatives != null) records(plan.alternatives, option =>
+      text(option.name) && text(option.equipment) && VARIABLES.has(option.variableId), "exercise alternatives");
+  }
+  requireRecord(Array.isArray(snapshot.scheduledTests) && snapshot.scheduledTests.every(test => TEST_UNITS.has(test)), "scheduled tests");
+}
+
+function painReport(report, sessions) {
+  const source = sessions.get(report.sourceSessionId);
+  return source?.status === "finished" && source.number === report.sourceNumber && source.trainingDate === report.sourceDate && text(report.location)
+    && optional(report.settledDate, date => calendarDate(date) && date >= report.sourceDate);
+}
+
+function recommendation(entry) {
+  return text(entry.id) && (VARIABLES.has(entry.variableId) || entry.variableId === "pull-up-phase")
+    && optional(entry.from, number) && entry.from !== undefined && number(entry.to)
+    && DECISION_STATUSES.includes(entry.status) && text(entry.evidence)
+    && optional(entry.delta, Number.isFinite)
+    && optional(entry.unit, unit => unit === VARIABLES.get(entry.variableId)?.unit)
+    && optional(entry.nextWorkout, string);
+}
+
+function decision(entry) {
+  return object(entry) && ["qualified", "blocked"].includes(entry.status) && timestamp(entry.evaluatedAt)
+    && count(entry.finishedSessions) && count(entry.qualifyingSessions) && entry.qualifyingSessions <= entry.finishedSessions
+    && text(entry.evidence) && optional(entry.recommendation, value => object(value) && recommendation(value));
+}
+
+function sessionClose(close, sessions) {
+  requireRecord(object(close), "closing summary");
+  settings(close.variables);
+  records(close.recommendations, recommendation, "recommendations");
+  records(close.earlierSuggestions, entry => recommendation(entry)
+    && sessions.get(entry.sourceSessionId)?.number === entry.sourceNumber
+    && sessions.get(entry.sourceSessionId)?.trainingDate === entry.sourceDate, "earlier recommendations");
+  records(close.blockedRules, entry => VARIABLES.has(entry.id) && text(entry.text), "blocked progression rules");
+  requireRecord(Array.isArray(close.displayedVariableIds) && close.displayedVariableIds.every(id => VARIABLES.has(id)), "displayed variable IDs");
+  const weekly = close.weeklyRun;
+  requireRecord(object(weekly) && ordinal(weekly.week) && calendarDate(weekly.anchorDate)
+    && text(weekly.statusAtClose) && optional(weekly.decision, decision)
+    && optional(weekly.recommendation, entry => object(entry) && recommendation(entry)), "weekly run decision");
+  const context = close.context;
+  requireRecord(object(context) && [1, 2, 3, 4].includes(context.weekInCycle) && bool(context.testWeek)
+    && optional(context.selectedScoreStandard, standard => standard === SCORE_STANDARD)
+    && optional(context.previousClosedWeekRunDecision, decision), "export context");
+  records(context.latestTests, testSummary, "latest test results");
+  if (context.openPainReports != null) records(context.openPainReports, item => painReport(item, sessions), "open pain report links");
+  const previous = close.previousSession;
+  if (previous != null) {
+    const source = sessions.get(previous.sessionId);
+    requireRecord(object(previous) && source && source.status === "finished" && source.number === previous.number
+      && source.trainingDate === previous.trainingDate && ordinal(previous.revision) && previous.revision <= source.revision
+      && optional(previous.runStatus, status => RUN_STATUSES.includes(status)), "previous session reference");
+    records(previous.intervals, runEntry, "previous run intervals");
+    records(previous.exercises, entry => text(entry.name) && Array.isArray(entry.sets) && entry.sets.every(liftEntry), "previous exercise records");
+  }
+}
+
+function validateSession(session, sessions, status) {
+  requireRecord(session.status === status && DAYS.includes(session.day) && calendarDate(session.trainingDate)
+    && timestamp(session.startedAt) && text(session.timeZone) && text(session.planVersion) && ordinal(session.revision), "session identity");
+  validateSnapshot(session.snapshot);
+  actualMeasurements(session.actual, session.snapshot);
+  records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
+    && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
+    && entry.changes.every(change => object(change) && text(change.path)), "historical edit audit");
+  requireRecord(session.editHistory.length === session.revision - 1
+    && session.editHistory.every((entry, index) => entry.revision === index + 2), "historical edit revisions");
+  if (status === "finished") {
+    requireRecord(timestamp(session.finishedAt), "session finish timestamp");
+    sessionClose(session.close, sessions);
+  }
+  const revisions = session.revisions ?? [];
+  records(revisions, entry => ordinal(entry.revision), "preserved session revisions");
+  requireRecord(revisions.length === session.revision - 1 && revisions.every((entry, index) => entry.revision === index + 1), "preserved revision sequence");
+  for (const revision of revisions) {
+    actualMeasurements(revision.actual, session.snapshot);
+    sessionClose(revision.close, sessions);
+  }
+  if (session.inputs != null) {
+    requireRecord(object(session.inputs) && Object.values(session.inputs).every(string), "draft input text");
+  }
+  const cursor = session.cursor;
+  if (cursor != null) {
+    const exercise = session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
+    requireRecord(object(cursor) && (["run", "tests"].includes(cursor.view)
+      || (cursor.view === "exercise" && exercise && count(cursor.setIndex) && cursor.setIndex < exercise.setCount)), "draft cursor");
+  }
+  const plannedSets = new Set(session.snapshot.exercises.flatMap(exercise => exercise.sets.map(set => set.id)));
+  if (session.restStartedFor != null) {
+    requireRecord(Array.isArray(session.restStartedFor)
+      && session.restStartedFor.every(id => plannedSets.has(id)) && unique(session.restStartedFor), "rest timer set references");
+  }
+  const timer = session.timer;
+  if (timer != null) {
+    const linked = timer.kind === "rest" ? plannedSets.has(timer.key) : session.snapshot.run.segments.some(segment =>
+      ["warm-up", "interval", "recovery", "cool-down"].includes(timer.kind) && segment.id === timer.key && segment.kind === timer.kind);
+    requireRecord(object(timer) && linked && positive(timer.plannedSeconds) && number(timer.startedAt)
+      && number(timer.endsAt) && timer.endsAt >= timer.startedAt && optional(timer.skippedAt, number), "active timer");
+  }
+}
+
+function validateState(state) {
+  requireRecord(object(state) && object(state.settings) && object(state.settings.variants)
+    && [1, 2, 3].includes(state.settings.pullUpPhase) && optional(state.settings.selectedScoreStandard, standard => standard === SCORE_STANDARD)
+    && optional(state.settings.theme, theme => ["dark", "light"].includes(theme))
+    && optional(state.settings.loadUnit, unit => ["kg", "lb"].includes(unit))
+    && optional(state.settings.onboardingComplete, bool)
+    && ["flat-bench", "chest-press"].includes(state.settings.variants.chest)
+    && ["back-squat", "goblet-squat"].includes(state.settings.variants.squat), "plan settings");
+  settings(state.settings.variables);
+  requireRecord(Array.isArray(state.sessions) && optional(state.draft, object) && object(state.suggestionStates)
+    && ordinal(state.nextSessionNumber) && optional(state.anchorDate, calendarDate), "workout index");
+  const sessions = new Map();
+  for (const session of [...state.sessions, ...(state.draft ? [state.draft] : [])]) {
+    requireRecord(object(session) && ordinal(session.number) && session.id === `session-${session.number}`
+      && session.number < state.nextSessionNumber && !sessions.has(session.id), "unique session IDs");
+    sessions.set(session.id, session);
+  }
+  for (const session of state.sessions) validateSession(session, sessions, "finished");
+  if (state.draft) validateSession(state.draft, sessions, "draft");
+  if (state.sessions.length) requireRecord(calendarDate(state.anchorDate), "training cycle anchor");
+  records(state.painReports, entry => text(entry.id) && painReport(entry, sessions), "pain report links");
+  requireRecord(unique(state.painReports.map(({id}) => id)), "unique pain report IDs");
+  records(state.weekDecisions, entry => ordinal(entry.week) && decision(entry)
+    && optional(entry.sessionId, id => sessions.get(id)?.status === "finished"), "weekly decisions");
+  records(state.baselineTests, testSummary, "baseline test results");
+  records(state.independentTests, entry => {
+    if (!text(entry.id) || !calendarDate(entry.date)
+      || !optional(entry.summary, summary => object(summary) && testSummary(summary))
+      || !optional(entry.recommendation, value => object(value) && recommendation(value))) return false;
+    records(entry.rows, testAttempt, "independent test attempts");
+    return entry.rows.length > 0;
+  }, "independent tests");
+  requireRecord(unique(state.independentTests.map(({id}) => id)), "unique independent test IDs");
+  const knownRecommendations = new Set([
+    ...state.sessions.flatMap(session => [
+      ...session.close.recommendations,
+      ...(session.revisions ?? []).flatMap(revision => revision.close.recommendations),
+    ]),
+    ...state.weekDecisions.map(entry => entry.recommendation).filter(Boolean),
+    ...state.independentTests.map(entry => entry.recommendation).filter(Boolean),
+  ].map(({id}) => id));
+  requireRecord(Object.entries(state.suggestionStates).every(([id, entry]) => knownRecommendations.has(id)
+    && object(entry) && DECISION_STATUSES.includes(entry.status) && timestamp(entry.date)), "recommendation decision links");
+  records(state.variableHistory, entry => timestamp(entry.date) && (
+    entry.variableId === "pull-up-phase" ? [1, 2, 3].includes(entry.before) && [1, 2, 3].includes(entry.after)
+      : object(entry.before) && object(entry.after) && setting(entry.before) && setting(entry.after)
+        && entry.before.id === entry.variableId && entry.after.id === entry.variableId
+  ), "variable changes");
+  return state;
+}
+
+function parseJSON(json) {
+  if (!string(json)) throw new TypeError("Choose a JSON backup file.");
+  return JSON.parse(json, (key, value) => {
+    requireRecord(!["__proto__", "prototype", "constructor"].includes(key), "unsupported object key");
+    return value;
+  });
+}
+
+export function encodeBackup(state) {
+  validateState(state);
+  return JSON.stringify({format: FORMAT, version: VERSION, state}, null, 2) + "\n";
+}
+
+export function decodeBackup(json) {
+  const envelope = parseJSON(json);
+  requireRecord(object(envelope) && envelope.format === FORMAT && envelope.version === VERSION, "backup version");
+  return validateState(envelope.state);
+}
+
+function replaceContents(state, replacement) {
+  for (const key of Object.keys(state)) delete state[key];
+  return Object.assign(state, replacement);
+}
+
+export function replaceState(state, restored) {
+  const ready = decodeBackup(encodeBackup(restored));
+  return replaceContents(state, ready);
+}
+
+export function resetState(state) {
+  return replaceContents(state, createState());
+}
+
+function auditChanges(before, after, path = "actual") {
+  if (Object.is(before, after)) return [];
+  if ((object(before) && object(after)) || (Array.isArray(before) && Array.isArray(after))) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    return [...keys].flatMap(key => auditChanges(before[key], after[key], `${path}.${key}`));
+  }
+  return [{
+    path, before: before === undefined ? null : structuredClone(before),
+    after: after === undefined ? null : structuredClone(after),
+    hadValue: before !== undefined, hasValue: after !== undefined,
+  }];
+}
+
+export function editSession(state, id, actual, {reason = "", now = new Date()} = {}) {
+  const index = state.sessions.findIndex(item => item.id === id);
+  if (index < 0) throw new RangeError("Choose a finished workout to edit.");
+  const before = state.sessions[index];
+  requireRecord(optional(reason, string), "edit reason");
+  const corrected = structuredClone(actual);
+  actualMeasurements(corrected, before.snapshot);
+  const changes = auditChanges(before.actual, corrected);
+  if (changes.length === 0) return before;
+  const at = now.toISOString();
+  const next = structuredClone(state);
+  const session = next.sessions[index];
+  const prior = {revision: session.revision, actual: session.actual, close: structuredClone(session.close)};
+  (session.revisions ??= []).push(prior);
+  session.revision += 1;
+  session.actual = corrected;
+  session.editHistory.push({revision: session.revision, at, editedAt: at, changes, ...(reason?.trim() ? {reason: reason.trim()} : {})});
+  reconsiderSession(next, session, prior, now);
+  replaceContents(state, next);
+  return session;
+}
