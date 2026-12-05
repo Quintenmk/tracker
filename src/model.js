@@ -42,55 +42,111 @@ const VARIABLE_SPECS = [
 ];
 const EXERCISE_SPECS = {
   Push: [
-    ["pec-fly", "Pec fly machine", "Pec fly machine", 3, [8, 10], [90]],
-    ["incline-press", "Incline dumbbell press", "Dumbbells", 3, [8, 10], [120, 180]],
+    ["pec-fly", "Pec fly machine", "Pec fly machine", 3, [8, 10], [90], {
+      instruction: "Sit with the handles at chest height, bring your arms together with slightly bent elbows and let them open slowly.",
+    }],
+    ["incline-press", "Incline dumbbell press", "Dumbbells", 3, [8, 10], [120, 180], {
+      instruction: "Lie on an incline bench, lower the dumbbells beside your upper chest and press them back up.",
+    }],
     ["chest", "Flat bench", "Barbell", 3, [8, 10], [120, 180], {
       variableId: "flat-bench", planSlot: "Flat bench or machine chest press",
-      alternatives: [{name: "Machine chest press", equipment: "Chest press machine", variableId: "chest-press"}],
+      instruction: "Lie on the flat bench with feet planted, lower the bar toward your lower chest and press it back up.",
+      alternatives: [{
+        name: "Machine chest press", equipment: "Chest press machine", variableId: "chest-press",
+        instruction: "Adjust the seat so the handles line up with your chest, then press them forward and return slowly.",
+      }],
     }],
-    ["shoulder-press", "Seated dumbbell shoulder press", "Dumbbells", 3, [8, 10], [120]],
+    ["shoulder-press", "Seated dumbbell shoulder press", "Dumbbells", 3, [8, 10], [120], {
+      instruction: "Sit upright, press the dumbbells from shoulder height to overhead and lower them back to shoulder height.",
+    }],
     ["lateral-raise", "Lateral raises", "Dumbbells", 3, [12, 15], [60, 90], {
       cue: "Lead with elbows, stop at shoulder height, no shrugging.",
+      instruction: "With a slight bend in your elbows, lift the dumbbells out to shoulder height and lower them slowly.",
     }],
-    ["pushdown", "Tricep rope pushdown", "Rope cable", 3, [10, 12], [60, 90]],
+    ["pushdown", "Tricep rope pushdown", "Rope cable", 3, [10, 12], [60, 90], {
+      instruction: "Keep your elbows near your sides, push the rope toward your thighs and let your forearms rise slowly.",
+    }],
   ],
   Pull: [
     ["dead-hang", "Dead hang", "Pull-up bar", 4, null, [60], {
       kind: "hold", cue: "Overhand grip, straight arms.",
+      instruction: "Grip the bar with your palms facing away and hang still with straight arms and your feet off the floor.",
     }],
     ["flexed-hang", "Flexed-arm hang", "Pull-up bar", 5, null, [60], {
       kind: "hold", cue: "Chin over the bar, lower in 2–3 s.",
+      instruction: "Use a step to reach chin height above the bar, hold without swinging and lower under control.",
     }],
     ["assisted", "Assisted pull-up machine", "Assisted pull-up machine", 3, [8], [90], {
       variableId: "pull-up-assistance", kind: "assisted", loweringS: 3,
       cue: "Lower in 3 s. Band or lat pulldown if the machine is unavailable.",
+      instruction: "Set the assistance, use the machine’s support pad and pull your chin above the bar before lowering in three seconds.",
+      substitutions: [{
+        name: "Band-assisted pull-up",
+        instruction: "With a securely looped resistance band supporting one knee, pull your chin above the bar and lower under control.",
+      }, {
+        name: "Lat pulldown",
+        instruction: "Sit with your thighs under the pad, pull the bar toward your upper chest and let it rise slowly.",
+      }],
     }],
-    ["row", "Dumbbell row", "Dumbbells", 3, [8, 10], [60, 90], {kind: "sided", sideUnit: "arm"}],
+    ["row", "Dumbbell row", "Dumbbells", 3, [8, 10], [60, 90], {
+      kind: "sided", sideUnit: "arm",
+      instruction: "Brace one hand against a bench and pull the dumbbell toward your hip without twisting, then lower it.",
+    }],
     ["scapular", "Scapular pulls", "Pull-up bar", 3, [8], [60], {
       variableId: null, cue: "Straight arms, pull shoulders down and back.",
+      instruction: "Hang from the bar and lift your body slightly by drawing your shoulders down and back while keeping your elbows straight.",
     }],
   ],
   Legs: [
-    ["box", "Box jumps", "Box", 4, [5], [90], {kind: "jumps", cue: "Step down and land softly."}],
+    ["box", "Box jumps", "Box", 4, [5], [90], {
+      kind: "jumps", cue: "Step down and land softly.",
+      instruction: "Jump from both feet, land softly with both feet fully on the box and step back down.",
+    }],
     ["squat", "Back squat", "Barbell", 3, [6, 8], [120, 180], {
       variableId: "back-squat", planSlot: "Back squat or goblet squat",
-      alternatives: [{name: "Goblet squat", equipment: "Dumbbell", variableId: "goblet-squat"}],
+      instruction: "With the bar across your upper back, bend your hips and knees to squat, then stand back up.",
+      alternatives: [{
+        name: "Goblet squat", equipment: "Dumbbell", variableId: "goblet-squat",
+        instruction: "Hold a dumbbell upright against your chest, bend your hips and knees to squat, then stand back up.",
+      }],
     }],
-    ["rdl", "Romanian deadlift", "Barbell", 3, [8, 10], [120]],
+    ["rdl", "Romanian deadlift", "Barbell", 3, [8, 10], [120], {
+      instruction: "Keep your knees slightly bent, push your hips back to lower the bar close to your legs and stand tall again.",
+    }],
     ["split-squat", "Bulgarian split squat", "Dumbbells", 2, [8, 10], [90], {
       kind: "sided", sideUnit: "leg",
+      instruction: "Rest the top of your back foot on a bench, bend your front knee to lower yourself and push through the front foot to stand.",
     }],
-    ["leg-curl", "Leg curl machine", "Leg curl machine", 3, [10, 12], [60, 90]],
-    ["calf-raise", "Calf raises", "Calf raise machine", 3, [12, 15], [60]],
+    ["leg-curl", "Leg curl machine", "Leg curl machine", 3, [10, 12], [60, 90], {
+      instruction: "Line up your knees with the machine’s pivot, curl your heels toward you and slowly straighten your legs.",
+    }],
+    ["calf-raise", "Calf raises", "Calf raise machine", 3, [12, 15], [60], {
+      instruction: "Press through the balls of your feet to lift your heels, pause briefly and lower under control.",
+    }],
   ],
 };
 const NEGATIVES = ["negatives", "Negatives", "Pull-up bar", 3, [3], [90], {
   variableId: null, kind: "negatives", timeRangeS: {min: 3, max: 6, aim: 3},
   cue: "Jump to chin over the bar, then lower in 3–6 s.",
+  instruction: "Step or jump until your chin is above the bar, then lower for three to six seconds without swinging.",
 }];
 const STRICT = ["strict", "Strict pull-ups", "Pull-up bar", 3, null, [120, 180], {
   variableId: null, kind: "strict", cue: "Dead hang → chin over the bar → straight arms. No kicking.",
+  instruction: "Start with straight arms, pull your chin above the bar and lower to straight arms without kicking.",
 }];
+const EXERCISES_BY_ID = new Map([...Object.values(EXERCISE_SPECS).flat(), NEGATIVES, STRICT]
+  .map(spec => [spec[0], spec]));
+
+export function exerciseInstruction(id, name) {
+  const spec = EXERCISES_BY_ID.get(id);
+  if (!spec) return null;
+  const [, defaultName] = spec;
+  const {instruction, alternatives = [], substitutions = []} = spec.at(-1);
+  const selected = name?.trim().toLowerCase();
+  if (!selected || selected === defaultName.toLowerCase()) return instruction;
+  const variant = [...alternatives, ...substitutions].find(option => option.name.toLowerCase() === selected);
+  return variant?.instruction ?? null;
+}
 
 export function createState() {
   return {
@@ -141,8 +197,8 @@ function snapshotExercises(settings, day) {
   if (day === "Pull" && settings.pullUpPhase === 2) specs.push(NEGATIVES);
   if (day === "Pull" && settings.pullUpPhase === 3) specs.unshift(STRICT);
   return specs.map(([id, name, equipment, setCount, reps, rest, extra = {}]) => {
-    const {alternatives = [], ...details} = extra;
-    const defaultVariant = {name, equipment, variableId: id};
+    const {alternatives = [], instruction, ...details} = extra;
+    const defaultVariant = {name, equipment, variableId: id, instruction};
     if ("variableId" in details) defaultVariant.variableId = details.variableId;
     const variants = [defaultVariant, ...alternatives];
     const selected = variants.find((variant) => variant.variableId === settings.variants[id]) ?? defaultVariant;

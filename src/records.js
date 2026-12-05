@@ -171,14 +171,18 @@ function validateSnapshot(snapshot) {
   requireRecord(unique(run.segments.map(item => item.id)) && run.segments.length > 0, "planned run IDs");
   records(snapshot.exercises, plan => text(plan.id) && text(plan.name) && text(plan.equipment) && ordinal(plan.setCount)
     && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => VARIABLES.has(id))
-    && optional(plan.target, target => load(target, ["kg", "cm", "s"])), "exercise prescriptions");
+    && optional(plan.target, target => load(target, ["kg", "cm", "s"]))
+    && optional(plan.instruction, text), "exercise prescriptions");
   requireRecord(unique(snapshot.exercises.map(item => item.id)) && snapshot.exercises.length > 0, "planned exercise IDs");
   for (const plan of snapshot.exercises) {
     records(plan.sets, (set) => text(set.id) && ordinal(set.ordinal), "planned set values");
     requireRecord(plan.sets.length === plan.setCount && unique(plan.sets.map(set => set.id))
       && plan.sets.every((set, index) => set.ordinal === index + 1), "planned set IDs");
     if (plan.alternatives != null) records(plan.alternatives, option =>
-      text(option.name) && text(option.equipment) && VARIABLES.has(option.variableId), "exercise alternatives");
+      text(option.name) && text(option.equipment) && VARIABLES.has(option.variableId)
+      && optional(option.instruction, text), "exercise alternatives");
+    if (plan.substitutions != null) records(plan.substitutions, option =>
+      text(option.name) && text(option.instruction), "exercise substitutions");
   }
   requireRecord(Array.isArray(snapshot.scheduledTests) && snapshot.scheduledTests.every(test => TEST_UNITS.has(test)), "scheduled tests");
 }
@@ -264,7 +268,9 @@ function validateSession(session, sessions, status) {
   const cursor = session.cursor;
   if (cursor != null) {
     const exercise = session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
-    requireRecord(object(cursor) && (["run", "tests"].includes(cursor.view)
+    const runCursor = cursor.view === "run" && optional(cursor.runEditor,
+      id => session.snapshot.run.segments.some(segment => segment.id === id));
+    requireRecord(object(cursor) && (runCursor || cursor.view === "tests"
       || (cursor.view === "exercise" && exercise && count(cursor.setIndex) && cursor.setIndex < exercise.setCount)), "draft cursor");
   }
   const plannedSets = new Set(session.snapshot.exercises.flatMap(exercise => exercise.sets.map(set => set.id)));

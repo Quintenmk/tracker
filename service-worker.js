@@ -1,4 +1,4 @@
-const RELEASE = "9b57d473c8ca15e3";
+const RELEASE = "7114131abbf0f9c4";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const APP_SHELL = [

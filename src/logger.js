@@ -1,4 +1,6 @@
 import { h } from "./dom.js";
+import { setLine } from "./format.js";
+import { exerciseInstruction } from "./model.js";
 import {
   adjustTimer, clearSetRest, clockText, intervalCountdownSeconds, primeTimerAudio, remainingSeconds,
   skipTimer, startSetRest, startTimer, watchTimer
@@ -78,7 +80,7 @@ function measured(raw, integer = false) {
   return Number.isFinite(number) && (!integer || Number.isInteger(number)) ? number : null;
 }
 
-function input(session, actions, key, label, initial, set, { numeric, integer, max } = {}) {
+function input(session, actions, key, label, initial, set, { numeric, integer, max, min } = {}) {
   return h("label", { className: "field" }, label,
     h("input", {
       type: "text",
@@ -88,11 +90,12 @@ function input(session, actions, key, label, initial, set, { numeric, integer, m
       onInput(event) {
         const raw = event.currentTarget.value;
         const value = numeric ? measured(raw, integer) : raw;
-        event.currentTarget.setAttribute("aria-invalid",
-          String(!!(numeric && raw.trim() && (value === null || (max != null && value > max)))));
+        const contradictsEvidence = min != null && (value == null || value < min);
+        event.currentTarget.setAttribute("aria-invalid", String(contradictsEvidence ||
+          !!(numeric && raw.trim() && (value === null || (max != null && value > max)))));
         actions.update(draft => {
           (draft.inputs ??= {})[key] = raw;
-          set(draft, max != null && value > max ? null : value);
+          if (!contradictsEvidence) set(draft, max != null && value > max ? null : value);
         }, { refresh: false });
       }
     }));
@@ -195,12 +198,11 @@ function startRunTimer(session, plan) {
 
 function logInterval(session, plan) {
   const run = session.actual.run;
-  const fresh = isUnrecorded(run, plan);
+  if (!isUnrecorded(run, plan)) return;
   const key = "run/" + plan.id;
   const reason = session.inputs?.[key + "/reason"]?.trim();
   clearInputs(session, key);
   saveSegment(session, plan, { ...defaultSegment(plan), ...(reason ? { reason } : {}) });
-  if (!fresh) return;
   if (["warm-up", "recovery", "interval"].includes(session.timer?.kind)) delete session.timer;
   const next = session.snapshot.run.segments.find(segment => segment.kind === "recovery" && segment.ordinal === plan.ordinal);
   // An early completed-block confirmation does not suppress recovery guidance.
@@ -229,6 +231,71 @@ function runTarget(plan) {
   }
 }
 
+const intervalEvents = [
+  ["stopped", "Stopped or paused"],
+  ["slowed", "Slowed down"],
+  ["heldRails", "Held the rails"]
+];
+
+function intervalChoices(actual, save) {
+  const choices = [
+    ["", "Not recorded"],
+    ["planned", "Tried the planned pace"],
+    ["different", "Chose a different pace"]
+  ];
+  const intent = actual.attemptedAsPrescribed == null ? "" : actual.attemptedAsPrescribed ? "planned" : "different";
+  const values = Object.fromEntries(intervalEvents.map(([key]) => [key, actual[key] ?? null]));
+  function choose(key, value) {
+    values[key] = value;
+    paint();
+    save({ [key]: value });
+  }
+  const items = intervalEvents.map(([key, label]) => {
+    const statusId = "interval-status-" + key;
+    const state = h("small", { id: statusId, className: "muted" });
+    const control = h("input", {
+      type: "checkbox", "aria-describedby": statusId,
+      onChange(event) {
+        choose(key, event.currentTarget.checked ? true : null);
+      }
+    });
+    return { key, control, state, row: h("div", { className: "interval-event" },
+      h("label", {}, control, " " + label), " ", state) };
+  });
+  function paint() {
+    for (const { key, control, state } of items) {
+      const value = values[key];
+      control.checked = value === true;
+      state.textContent = value == null ? "Not recorded" : value ? "Recorded" : "Did not happen";
+    }
+  }
+  paint();
+  return [
+    h("label", { className: "field" }, "How did you start?",
+      h("select", {
+        onChange(event) {
+          const value = event.currentTarget.value;
+          save({ attemptedAsPrescribed: value === "" ? null : value === "planned" });
+        }
+      }, choices.map(([value, name]) => h("option", { value, selected: value === intent }, name)))),
+    h("fieldset", { className: "interval-events" },
+      h("legend", {}, "What happened?"),
+      h("p", { className: "muted" }, "Choose all that apply. Leave anything you did not observe unrecorded."),
+      items.map(item => item.row),
+      button("None of these happened", () => {
+        for (const [key] of intervalEvents) values[key] = false;
+        paint();
+        save({ ...values });
+      }),
+      h("details", {},
+        h("summary", {}, "Record an individual answer"),
+        intervalEvents.map(([key, label]) => h("div", { className: "button-row" },
+          h("span", {}, label),
+          button("No", () => choose(key, false), { "aria-label": label + ": no" }),
+          button("Unknown", () => choose(key, null), { "aria-label": label + ": unknown" })))))
+  ];
+}
+
 function segmentEditor(session, actions, plan) {
   const run = session.actual.run;
   const found = segmentResult(run, plan.id);
@@ -236,58 +303,70 @@ function segmentEditor(session, actions, plan) {
   const interval = plan.kind === "interval";
   const aux = isAuxiliary(plan);
   const key = "run/" + plan.id;
-  const write = field => (draft, data) => {
+  const write = (draft, values) => {
     const stored = segmentResult(draft.actual.run, plan.id);
     const existing = stored?.status === "skipped" ? {} : stored;
-    const reason = draft.inputs?.[key + "/reason"]?.trim();
-    const entry = { ...existing, [field]: data, ...(reason ? { reason } : {}) };
-    const prescribed = plan.speedKmh != null && entry.distanceM === plan.distanceM &&
+    if (!stored && !Object.values(values).some(value => value != null && value !== "")) return;
+    const entry = { ...existing, ...values };
+    const prescribed = entry.attemptedAsPrescribed !== false && plan.speedKmh != null && entry.distanceM === plan.distanceM &&
       entry.speedKmh === plan.speedKmh && entry.inclinePct === plan.inclinePct &&
       entry.stopped === false && entry.slowed === false && entry.heldRails === false;
     saveSegment(draft, plan, { ...entry, status: aux || (interval && !prescribed) ? "modified" : "completed" });
   };
   const field = (name, label) =>
-    numberField(session, actions, key + "/" + name, label, actual[name], write(name));
+    numberField(session, actions, key + "/" + name, label, actual[name],
+      (draft, value) => write(draft, { [name]: value }));
   const reason = input(session, actions, key + "/reason", "Reason or note", actual.reason, (draft, value) => {
     const stored = segmentResult(draft.actual.run, plan.id);
     if (stored) saveSegment(draft, plan, { ...stored, reason: value.trim() });
+    else write(draft, { reason: value.trim() });
   });
   const getReason = draft => draft.inputs?.[key + "/reason"]?.trim();
+  const name = segmentName(plan).toLowerCase();
+  const closeEditor = draft => { delete draft.cursor?.runEditor; };
+  const skip = draft => {
+    const reason = getReason(draft);
+    clearInputs(draft, key);
+    saveSegment(draft, plan, { status: "skipped", ...(reason ? { reason } : {}) });
+    closeEditor(draft);
+  };
+  const removal = h("details", {},
+    h("summary", {}, "Remove or skip this entry"),
+    h("p", { className: "muted" }, "Only replace or clear an entry if the recorded result is wrong."),
+    h("div", { className: "button-row" },
+      actual.status !== "skipped" && button(found ? "Replace result with skipped" : "Skip " + name,
+        () => actions.update(skip)),
+      found && button("Clear " + name + " entry", () => actions.update(draft => {
+        clearInputs(draft, key);
+        draft.actual.run.segments = draft.actual.run.segments.filter(segment => segment.plannedSegmentId !== plan.id);
+        runStatus(draft);
+        closeEditor(draft);
+      }))));
   const actionsGroup = h("div", { className: "button-row" },
-    button("Skip " + segmentName(plan).toLowerCase(), () => actions.update(draft => {
-      const reason = getReason(draft);
-      clearInputs(draft, key);
-      saveSegment(draft, plan, { status: "skipped", ...(reason ? { reason } : {}) });
-    })),
-    found && button("Clear " + segmentName(plan).toLowerCase() + " entry", () => actions.update(draft => {
-      clearInputs(draft, key);
-      draft.actual.run.segments = draft.actual.run.segments.filter(segment => segment.plannedSegmentId !== plan.id);
-      runStatus(draft);
-    })));
-  if (actual.status === "skipped") return h("div", { className: "entry-fields" }, reason, actionsGroup);
+    button("Done editing", () => actions.update(closeEditor), { className: "button-primary" }));
+  if (actual.status === "skipped") return h("div", { className: "entry-fields" }, reason, actionsGroup, removal);
 
-  const choices = interval ? [
-    truthField("Attempted the prescribed interval", actual.attemptedAsPrescribed,
-      value => actions.update(draft => write("attemptedAsPrescribed")(draft, value))),
-    truthField("Stopped during interval", actual.stopped, value => actions.update(draft => write("stopped")(draft, value))),
-    truthField("Slowed below target", actual.slowed, value => actions.update(draft => write("slowed")(draft, value))),
-    truthField("Held the rails", actual.heldRails, value => actions.update(draft => write("heldRails")(draft, value)))
-  ] : [];
+  const editChoices = interval ? intervalChoices(actual,
+    values => actions.update(draft => write(draft, values), { refresh: false })) : [];
   const test = plan.kind === "test";
-  return h("div", { className: "entry-fields" },
+  const measurements = [
     !aux && field("distanceM", "Actual distance (m)"),
     !interval && field(test ? "elapsedS" : "durationS", "Actual time (s)"),
     test && h("label", { className: "field" }, "Test venue",
       h("select", {
         onChange: event => {
           const value = event.currentTarget.value;
-          actions.update(draft => write("venue")(draft, value || null));
+          actions.update(draft => write(draft, { venue: value || null }), { refresh: false });
         }
       }, [["", "Choose venue"], ["treadmill", "Treadmill"], ["track", "Track"]].map(([value, name]) =>
         h("option", { value, selected: value === (actual.venue ?? "") }, name)))),
     (aux || interval) && field("speedKmh", "Actual speed (km/h)"),
-    field("inclinePct", "Actual incline (%)"),
-    choices, reason, actionsGroup);
+    field("inclinePct", "Actual incline (%)")
+  ];
+  return h("div", { className: "entry-fields" },
+    editChoices,
+    interval ? h("details", {}, h("summary", {}, "Add measurements"), measurements) : measurements,
+    reason, actionsGroup, removal);
 }
 
 function stateChip(state, type) {
@@ -299,45 +378,68 @@ function logIntervalButton(actions, plan) {
     { className: "button-primary" });
 }
 
-function renderSegment(session, actions, plan, { compact = false, current = false } = {}) {
-  const run = session.actual.run;
+function segmentState(run, plan) {
   const actual = segmentResult(run, plan.id);
   const confirmed = asPlannedIds(run).includes(plan.id);
   const replaced = run.replacement?.covers.includes(plan.id);
-  const label = segmentName(plan);
   const state = replaced ? "Replaced" : confirmed ? "As planned" :
     statusNames[actual?.status] ?? "Not recorded";
   const type = replaced ? "modified" : confirmed ? "completed" : actual?.status ?? "missing";
-  const interval = plan.kind === "interval";
-  if (compact) {
-    return h("div", { className: "run-segment" }, h("h4", {}, label),
-      stateChip(state, type),
+  return { state, type };
+}
+
+function openSegment(actions, plan) {
+  return actions.update(draft => {
+    draft.cursor.runEditor = plan.id;
+  }, {
+    after() {
+      requestAnimationFrame(() => document.getElementById("run-change-title")?.focus());
+    }
+  });
+}
+
+function segmentList(session, actions, plans) {
+  return plans.map(plan => {
+    const { state, type } = segmentState(session.actual.run, plan);
+    const label = segmentName(plan);
+    const canTime = isAuxiliary(plan) && state !== "Replaced" && type !== "skipped";
+    return h("div", { className: "run-segment" },
+      h("div", { className: "meta-row" }, h("h4", {}, label), stateChip(state, type)),
       h("p", { className: "muted" }, runTarget(plan)),
-      !replaced && actual?.status !== "skipped" && button("Start " + label.toLowerCase() + " timer",
+      h("div", { className: "button-row" },
+        button("Edit " + label.toLowerCase(), () => openSegment(actions, plan)),
+        canTime && button("Start " + label.toLowerCase() + " timer",
         () => actions.update(draft => startRunTimer(draft, plan)),
-        { disabled: session.timer?.key === plan.id && remainingSeconds(session.timer) > 0 }),
-      h("details", {}, h("summary", {}, "Edit " + label.toLowerCase()), segmentEditor(session, actions, plan)));
-  }
-  return h("article", { className: "card run-segment" },
-    h("h3", {}, label),
-    stateChip(state, type),
-    h("p", { className: "muted" }, runTarget(plan)),
-    interval && !replaced && !current && plan.speedKmh != null && logIntervalButton(actions, plan),
-    h("details", { open: plan.kind === "test" || (interval && plan.speedKmh == null) },
-      h("summary", {}, "Edit " + label.toLowerCase()), segmentEditor(session, actions, plan)));
+          { disabled: session.timer?.key === plan.id && remainingSeconds(session.timer) > 0 })));
+  });
 }
 
 function runHero(actions, current, total) {
-  if (!current) return null;
+  if (!current) return h("p", {}, "All intervals or tests have a result.");
   const interval = current.kind === "interval";
   const speed = current.speedKmh == null ? "Speed not set" : current.speedKmh + " km/h";
   return h("div", { className: "target-display card" },
     h("p", { className: "muted" }, interval ? "Interval " + current.ordinal + " of " + total : "Time trial"),
     h("strong", { className: "target-number" }, interval ? speed : current.distanceM + " m"),
     h("p", {}, interval ? current.distanceM + " m · " + current.inclinePct + "% incline" : "Track or treadmill"),
-    interval && current.speedKmh > 0 && h("div", { className: "thumb-actions" },
-      logIntervalButton(actions, current),
-      button("Start interval timer", () => actions.update(draft => startRunTimer(draft, current)))));
+    h("div", { className: "thumb-actions" },
+      interval && current.speedKmh > 0 && logIntervalButton(actions, current),
+      button(interval && current.speedKmh > 0 ? "Change result" : interval ? "Log interval result" : "Log test result",
+        () => openSegment(actions, current))),
+    interval && current.speedKmh > 0 &&
+      button("Start interval timer", () => actions.update(draft => startRunTimer(draft, current))));
+}
+
+function focusedRunEditor(session, actions, plan) {
+  const { state, type } = segmentState(session.actual.run, plan);
+  return h("article", { className: "card run-segment" },
+    h("div", { className: "meta-row" },
+      h("h3", { id: "run-change-title", tabIndex: -1 }, segmentName(plan) + " result"),
+      stateChip(state, type)),
+    h("p", { className: "muted" }, "Planned · " + runTarget(plan)),
+    state === "Replaced" && h("p", { className: "muted" },
+      "A separate result removes this segment from the replacement run."),
+    segmentEditor(session, actions, plan));
 }
 
 function renderReplacement(session, actions) {
@@ -388,6 +490,19 @@ function isUnrecorded(run, plan) {
     !run.replacement?.covers.includes(plan.id);
 }
 
+function skipRun(session) {
+  const run = session.actual.run;
+  const reason = session.inputs?.["skip-run/reason"]?.trim();
+  const skip = { status: "skipped", ...(reason ? { reason } : {}) };
+  if (!run.segments.length && !asPlannedIds(run).length && !run.replacement) {
+    session.actual.run = { ...skip, scope: "whole-run", segments: [] };
+    if (session.timer?.kind !== "rest") delete session.timer;
+  } else {
+    for (const plan of session.snapshot.run.segments.filter(plan => isUnrecorded(run, plan))) saveSegment(session, plan, skip);
+  }
+  delete session.cursor?.runEditor;
+}
+
 function renderRun(session, actions) {
   const run = session.actual.run;
   const plans = session.snapshot.run.segments;
@@ -410,32 +525,35 @@ function renderRun(session, actions) {
 
   const unfinished = plan => isUnrecorded(run, plan);
   const current = work.find(unfinished);
+  const editing = plans.find(plan => plan.id === session.cursor.runEditor);
+  const others = work.filter(plan => plan !== (editing ?? current));
+  const unconfirmed = auxiliary.filter(unfinished);
+  const warmup = unconfirmed.find(plan => plan.kind === "warm-up");
   return h("section", { className: "logger-stack" },
     h("h2", {}, "Run"),
-    runHero(actions, current, work.length),
+    editing ? focusedRunEditor(session, actions, editing) : runHero(actions, current, work.length),
+    h("div", { className: "button-row" },
+      (!started && warmup) && button("Start warm-up timer", () => actions.update(draft => startRunTimer(draft, warmup)),
+        { disabled: session.timer?.key === warmup.id && remainingSeconds(session.timer) > 0 }),
+      plans.some(unfinished) && button(started ? "Skip remaining run segments" : "Skip run",
+        () => actions.update(skipRun))),
+    h("details", { className: "card", open: !!run.replacement },
+      h("summary", {}, "Change the run or add a skip reason"),
+      renderReplacement(session, actions),
+      input(session, actions, "skip-run/reason", "Skip reason (optional)", run.reason, () => {})),
+    others.length > 0 && h("details", { className: "card" },
+      h("summary", {}, work.some(plan => plan.kind === "interval") ? "Other intervals" : "Time trial"),
+      segmentList(session, actions, others)),
     session.snapshot.run.cue && h("p", { className: "muted" }, session.snapshot.run.cue),
-    work.map(plan => renderSegment(session, actions, plan, { current: plan.id === current?.id })),
     h("article", { className: "card" },
       h("h3", {}, "Warm-up, recoveries and cool-down"),
+      unconfirmed.length > 0 && h("p", { className: "muted" },
+        "Confirm these only after you’ve done them: " + unconfirmed.map(segmentName).join(", ") + "."),
       button("Confirm warm-up, recoveries and cool-down",
-        () => actions.update(confirmAuxiliary), { className: "button-primary", disabled: !auxiliary.some(unfinished) }),
+        () => actions.update(confirmAuxiliary), { disabled: !unconfirmed.length }),
       confirmed.length > 0 && h("p", {}, confirmed.length + " confirmed as planned."),
-      auxiliary.map(plan => renderSegment(session, actions, plan, { compact: true }))),
-    renderReplacement(session, actions),
-    h("div", { className: "card" },
-      input(session, actions, "skip-run/reason", "Skip reason (optional)", run.reason, () => {}),
-      button(started ? "Skip remaining run segments" : "Skip run", () => actions.update(draft => {
-        const reason = draft.inputs?.["skip-run/reason"]?.trim();
-        const latestRun = draft.actual.run;
-        if (!latestRun.segments.length && !asPlannedIds(latestRun).length && !latestRun.replacement) {
-          draft.actual.run = { status: "skipped", scope: "whole-run", segments: [], ...(reason ? { reason } : {}) };
-          if (draft.timer?.kind !== "rest") delete draft.timer;
-          return;
-        }
-        for (const plan of plans.filter(plan => isUnrecorded(latestRun, plan))) {
-          saveSegment(draft, plan, { status: "skipped", ...(reason ? { reason } : {}) });
-        }
-      }), { disabled: started && !plans.some(unfinished) })));
+      h("details", {}, h("summary", {}, "Timers and individual segments"),
+        segmentList(session, actions, auxiliary.filter(plan => plan !== editing)))));
 }
 
 function actualExercise(session, id) {
@@ -637,11 +755,14 @@ function editNumber(session, actions, exercise, set, name, label, value, apply =
 }
 
 function repField(session, actions, exercise, set, actual) {
-  return editNumber(session, actions, exercise, set, "reps", "Actual reps", actual.reps, (record, value) => {
-    record.reps = value;
-    if (record.qualifyingReps > value) record.qualifyingReps = null;
-    if (record.landingFlags) record.landingFlags = record.landingFlags.filter(flag => flag.jump <= value);
-  }, { integer: true });
+  const minimum = Math.max(actual.qualifyingReps ?? 0, ...(actual.landingFlags ?? []).map(flag => flag.jump));
+  return [
+    editNumber(session, actions, exercise, set, "reps", "Actual reps", actual.reps, undefined,
+      { integer: true, min: minimum > 0 ? minimum : null }),
+    minimum > 0 && h("p", { className: "hint" }, exercise.kind === "jumps"
+      ? `Jump ${minimum} already has a landing flag. Clear that flag before entering fewer reps.`
+      : `You recorded ${minimum} clean reps. Change that count before entering fewer total reps.`)
+  ];
 }
 
 function negativeFields(session, actions, exercise, set, actual) {
@@ -735,6 +856,8 @@ function fieldsForSet(session, actions, exercise, set, actual) {
   }
 }
 
+let openSetEditor;
+
 function renderExercise(session, actions, exercise, index) {
   const set = exercise.sets[index];
   const actual = actualSet(session, exercise, set) ?? {};
@@ -747,36 +870,72 @@ function renderExercise(session, actions, exercise, index) {
   const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
   const targetNumber = exercise.target?.value != null ? exercise.target.value + " " + exercise.target.unit :
     exerciseReps(exercise) == null ? null : exerciseReps(exercise) + " reps";
+  const variantName = actual.exercise ?? exercise.name;
+  const variant = [exercise, ...(exercise.alternatives ?? []), ...(exercise.substitutions ?? [])]
+    .find(option => option.name === variantName);
+  const instruction = variant?.instruction ?? exerciseInstruction(exercise.id, variantName);
+  const editorKey = `${session.id}/${set.id}`;
+  const hasManualDraft = actual.method === "entered" && !completeManualSet(exercise, actual);
+  const cue = variant?.cue ?? (variantName === exercise.name ? exercise.cue : null);
+  const editorTitle = result => exercise.kind === "hold" ? "Hold time and form"
+    : exercise.kind === "jumps" ? "Jump results and landings"
+      : result?.status ? "Edit result" : targetAvailable(exercise) ? "Enter a different result" : "Enter your result";
+  const editorHeading = h("summary", {}, editorTitle(actual));
+  const resultLine = (result, exerciseRecord) => result?.status
+    ? h("p", { className: "recorded-set" }, setLine(set.ordinal, result, exercise, exerciseRecord, false))
+    : stateChip("Not recorded", "missing");
+  const resultDisplay = h("div", {}, resultLine(actual, record));
+  const quickLog = !actual.status && targetAvailable(exercise) ? h("div", { className: "thumb-actions" },
+    button("Done as planned", () => actions.update(draft => {
+      if (actualSet(draft, exercise, set)?.status) return;
+      const reason = draft.inputs?.["set/" + set.id + "/reason"]?.trim();
+      clearInputs(draft, "set/" + set.id);
+      const entry = asPlanned(exercise);
+      if (reason) entry.reason = reason;
+      storeSet(draft, exercise, set, entry);
+      startSetRest(draft, exercise, set);
+      advance(draft);
+    }), { className: "button-primary" })) : null;
+  const editActions = { ...actions, update(change, options = {}) {
+    let updated;
+    let exerciseRecord;
+    return actions.update(draft => {
+      change(draft);
+      exerciseRecord = actualExercise(draft, exercise.id);
+      updated = exerciseRecord?.sets.find(item => item.plannedSetId === set.id);
+    }, { ...options, after() {
+      options.after?.();
+      if (options.refresh !== false || !resultDisplay.isConnected) return;
+      resultDisplay.replaceChildren(resultLine(updated, exerciseRecord));
+      editorHeading.textContent = editorTitle(updated);
+      if (updated?.status) quickLog?.remove();
+    } });
+  } };
   return h("section", { className: "logger-stack" },
-    h("h2", {}, exercise.name),
+    h("h2", {}, variantName),
+    instruction && h("p", { className: "exercise-instruction" }, instruction),
     h("div", { className: "button-row" }, exercise.sets.map((item, position) =>
       button("Set " + item.ordinal, () => visit(position), {
         "aria-current": position === index ? "step" : null
       }))),
     h("article", { className: "card target-display" },
       h("h3", {}, "Set " + set.ordinal + " of " + exercise.sets.length),
+      variantName !== exercise.name && h("p", { className: "muted" }, "Planned exercise: " + exercise.name),
       targetNumber && h("strong", { className: "target-number" }, targetNumber),
       h("p", {}, exerciseTarget(exercise)),
-      exercise.cue && h("p", { className: "muted" }, exercise.cue),
-      stateChip(statusNames[actual.status] ?? "Not recorded", actual.status ?? "missing"),
-      targetAvailable(exercise) && h("div", { className: "thumb-actions" },
-        button("Done as planned", () => actions.update(draft => {
-        const current = actualSet(draft, exercise, set);
-        const reason = draft.inputs?.["set/" + set.id + "/reason"]?.trim();
-        clearInputs(draft, "set/" + set.id);
-        const entry = asPlanned(exercise);
-        if (current?.formBreakFlag) entry.formBreakFlag = current.formBreakFlag;
-        if (current?.landingFlags?.length) entry.landingFlags = current.landingFlags;
-        if (reason) entry.reason = reason;
-        storeSet(draft, exercise, set, entry);
-        startSetRest(draft, exercise, set);
-        advance(draft);
-      }), { className: "button-primary" }))),
-    h("article", { className: "card entry-fields" },
-      h("h3", {}, actual.status === "skipped" ? "Skipped set" : "Actual set"),
-      variantField(session, actions, exercise, set, actual),
-      fieldsForSet(session, actions, exercise, set, actual),
-      input(session, actions, "set/" + set.id + "/reason", "Set reason or note", actual.reason, (draft, text) => {
+      resultDisplay, quickLog),
+    h("details", { className: "card entry-fields set-editor",
+      open: openSetEditor === editorKey || hasManualDraft || !targetAvailable(exercise)
+        || exercise.kind === "hold" || exercise.kind === "jumps",
+      onToggle: event => {
+        if (!event.currentTarget.isConnected) return;
+        if (event.currentTarget.open) openSetEditor = editorKey;
+        else if (openSetEditor === editorKey) openSetEditor = null;
+      } },
+      editorHeading,
+      variantField(session, editActions, exercise, set, actual),
+      fieldsForSet(session, editActions, exercise, set, actual),
+      input(session, editActions, "set/" + set.id + "/reason", "Set reason or note", actual.reason, (draft, text) => {
         const current = actualSet(draft, exercise, set);
         if (current) storeSet(draft, exercise, set, { ...current, reason: text.trim() });
       }),
@@ -795,6 +954,7 @@ function renderExercise(session, actions, exercise, index) {
           clearInputs(draft, "set/" + set.id);
           clearSetRest(draft, set);
         })))),
+    cue && h("details", { className: "form-tips" }, h("summary", {}, "Form tips"), h("p", { className: "muted" }, cue)),
     end && (exercise.kind === "hold" || exercise.kind === "jumps") && h("article", { className: "card" },
       truthField(exercise.kind === "hold" ? "All holds clean except flagged?" : "All landings soft and stable except flagged?",
         exercise.kind === "hold" ? record.formConfirmation : record.landingConfirmation,
@@ -871,6 +1031,9 @@ export function renderLogger(session, actions) {
           h("p", { className: "muted" }, recorded + " of " + item.sets.length + " sets recorded"));
       }),
       button("Log additional tests", () => open({ view: "tests" }))),
-    h("div", { className: "thumb-actions logger-footer" }, timer.mount,
-      button("Review workout", actions.finish, { className: cursor ? "" : "button-primary" })));
+    cursor ? [
+      h("div", { className: "thumb-actions logger-footer timer-only" }, timer.mount),
+      button("Review workout", actions.finish, { className: "full" })
+    ] : h("div", { className: "thumb-actions logger-footer" }, timer.mount,
+      button("Review workout", actions.finish, { className: "button-primary" })));
 }

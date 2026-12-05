@@ -78,6 +78,15 @@ fieldset > legend { font-weight: 700; padding-inline: .35rem; }
 .workout-choice { margin-block: 1.4rem; }
 .workout-choice h2 { margin-bottom: .35rem; }
 .workout-choice p { margin-top: 0; }
+.exercise-instruction { color: var(--muted); margin: -.1rem 0 .65rem; }
+.recorded-set { margin: .55rem 0 0; font-weight: 650; }
+.set-editor > summary, .form-tips > summary { color: var(--ink); }
+.set-editor[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: .45rem; }
+.interval-events { margin-inline: 0; }
+.interval-event + .interval-event { border-top: 1px solid var(--line); }
+.interval-event label { display: flex; align-items: center; gap: .55rem; min-height: 48px; }
+.interval-event small { display: block; margin: -.25rem 0 .45rem 1.75rem; }
+.interval-events > button { margin-top: .55rem; }
 .eyebrow { display: block; color: var(--brand); font-size: .73rem; font-weight: 730; letter-spacing: .065em; text-transform: uppercase; margin-bottom: .45rem; }
 .meta-row { display: flex; align-items: center; justify-content: space-between; gap: .45rem .8rem; flex-wrap: wrap; }
 .hero-day { font-size: clamp(2.2rem, 12vw, 3.8rem); margin: .4rem 0; font-weight: 800; letter-spacing: -.06em; }
@@ -112,6 +121,7 @@ details > summary { cursor: pointer; padding: .62rem 0; font-weight: 660; }
 .thumb-actions > button, .thumb-actions .button-primary { width: 100%; }
 .logger-footer { padding-block-start: .2rem; }
 .logger-timer:empty { display: none; }
+.timer-only:has(.logger-timer:empty) { display: none; }
 .timer-card { margin-block: 0; padding-block: .42rem; }
 .timer-card .target-number { display: inline-block; font-size: 1.6rem; }
 .timer-title { display: flex; justify-content: space-between; gap: .6rem; }
