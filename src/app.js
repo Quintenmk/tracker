@@ -3,7 +3,7 @@ import { openDatabase, readState, StaleStateError, writeState } from "./db.js";
 import {
   acceptSuggestion, baselineRunSpeed, createState, declineSuggestion, evaluateClosedWeeks,
   finishSession, listSuggestions, recordBaselineTest, recordTestAttempts, SCORE_STANDARD, setVariable,
-  settlePain, startSession
+  pauseSession, resumeSession, settlePain, startSession, trainingSchedule
 } from "./model.js";
 import { renderLogger } from "./logger.js";
 import { formatClaude, formatHistory } from "./format.js";
@@ -11,6 +11,7 @@ import { renderProgress } from "./progress.js";
 import { decodeBackup, editSession, encodeBackup, replaceState, resetState } from "./records.js";
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
 import { renderHistoricalEditor, renderHistorySets } from "./history.js";
+import { renderInformation } from "./info.js";
 
 const main = document.querySelector("#app");
 const nav = document.querySelector("#navigation");
@@ -140,32 +141,59 @@ function painReports(state) {
 }
 
 function home(state) {
-  const last = state.sessions.at(-1);
+  const last = state.sessions.reduce((latest, item) =>
+    !latest || item.trainingDate > latest.trainingDate ||
+      (item.trainingDate === latest.trainingDate && item.number > latest.number) ? item : latest, null);
   const recommended = days[(days.findIndex(([day]) => day === last?.day) + 1) % days.length][0];
-  const nextDay = day => {
+  const openDraft = update => {
+    const activeId = state.draft?.id;
     primeTimerAudio();
     requestDeviceStorage();
-    save(next => startSession(next, day), { after: () => { feedback(); go("workout"); } });
+    save(next => {
+      if (next.draft?.id === activeId) update(next);
+    }, { after: () => { feedback(); go("workout"); } });
   };
-  const week = Math.max(0, Math.floor((Date.parse(localDate()) - Date.parse(state.anchorDate ?? localDate())) / 604_800_000));
-  const weekInCycle = week % 4 + 1;
+  const nextDay = day => openDraft(next => {
+    if (next.draft) pauseSession(next);
+    startSession(next, day);
+  });
+  const resume = id => openDraft(next => {
+    if (!next.pausedDrafts?.some(draft => draft.id === id)) return;
+    if (next.draft) pauseSession(next);
+    resumeSession(next, id);
+  });
+  const schedule = trainingSchedule(state);
   const pending = listSuggestions(state).filter(item => item.status === "pending").length;
   const chosen = state.draft?.day ?? recommended;
-  const entries = state.draft ? null
-    : h("div", { className: "stack" }, days.map(([day, count]) => h("button", {
-      className: "day-card", type: "button", "aria-label": `Start ${day}`, onClick: () => nextDay(day)
-    }, h("strong", {}, day), h("span", {}, day === recommended ? "Up next" : "Start"),
-      h("small", {}, `Run + ${day === "Pull" && state.settings.pullUpPhase > 1 ? count + 1 : count} exercises`))));
+  const entries = h("div", { className: "stack" }, days.map(([day, count]) => h("button", {
+    className: "day-card", type: "button", "aria-label": state.draft ? `Pause and start ${day}` : `Start ${day}`,
+    onClick: () => nextDay(day)
+  }, h("strong", {}, day), h("span", {}, day === recommended ? "Suggested" : "Start"),
+  h("small", {}, `Run + ${day === "Pull" && state.settings.pullUpPhase > 1 ? count + 1 : count} exercises`))));
+  const paused = [...(state.pausedDrafts ?? [])].sort((a, b) => b.number - a.number);
   return h("div", {}, h("h1", {}, "Workout"),
     h("section", { className: "hero card" },
       h("div", { className: "meta-row" }, h("span", { className: "eyebrow" }, state.draft ? "In progress" : "Next suggested"),
-        h("span", { className: "muted" }, `Week ${weekInCycle} of 4`)),
+        h("span", { className: "muted" }, `Training week ${schedule.week}`)),
       h("h2", { className: "hero-day" }, chosen),
       state.draft ? h("p", {}, `Session #${state.draft.number} · ${state.draft.trainingDate}`) : null,
       state.draft ? button("Resume workout", () => { primeTimerAudio(); go("workout"); }, "primary") : null),
-    weekInCycle === 4 ? h("section", { className: "banner", "aria-label": "Test week" },
-      h("strong", {}, "Test week"), h("p", {}, "The first workout starts with a 1000 m test. Record other tests from Settings.")) : null,
-    entries, painReports(state),
+    schedule.testWeek ? h("section", { className: "banner", "aria-label": "Test week" },
+      h("strong", {}, "Test week"), h("p", {}, schedule.testDue ? "The first workout this week starts with a 1000 m test." :
+        "The 1000 m test has a session this week. Additional workouts use your regular intervals.")) : null,
+    h("section", { className: "workout-choice", "aria-label": "Choose a workout" },
+      h("h2", {}, state.draft ? "Start another workout" : "Choose today’s workout"),
+      h("p", { className: "muted" }, state.draft ?
+        "Choose any day. Your current workout will be saved here as paused." :
+        "Choose any day, including one you’ve already trained this week."),
+      entries),
+    paused.length ? h("section", { className: "workout-choice" }, h("h2", {}, "Paused workouts"),
+      h("div", { className: "stack" }, paused.map(draft => h("button", {
+        type: "button", className: "day-card", onClick: () => resume(draft.id),
+        "aria-label": `Resume ${draft.day} session ${draft.number}`
+      }, h("strong", {}, draft.day), h("span", {}, "Resume"),
+      h("small", {}, `#${draft.number} · ${draft.trainingDate}`))))) : null,
+    painReports(state),
     h("div", { className: "buttons" }, button(`Suggestions · ${pending} pending`, () => go("suggestions"), "full")));
 }
 
@@ -513,7 +541,8 @@ function testPanel(state) {
   scoreStandard.value = state.settings.selectedScoreStandard ?? "";
   const canSet = state.settings.variables.find(v => v.id === "run-speed").value === null;
   return h("section", { className: "card" }, h("h2", {}, "Fitness tests"),
-    field("Score standard", scoreStandard),
+    field("Optional score standard", scoreStandard),
+    button("View the men’s reference standards", () => go("info")),
     h("details", {}, h("summary", {}, "Record a baseline 1000 m run"),
       h("form", { onSubmit: event => {
         event.preventDefault();
@@ -598,7 +627,7 @@ function backupPanel() {
   } });
   return h("section", { className: "card" }, h("h2", {}, "Backup"), download, field("Choose JSON backup", picker), notice,
     backup ? h("div", {},
-      h("p", {}, `Backup preview · ${backup.sessions.length} finished workouts and ${backup.draft ? 1 : 0} in-progress workout. Restoring replaces workouts and settings on this device.`),
+      h("p", {}, `Backup preview · ${backup.sessions.length} finished, ${backup.draft ? 1 : 0} in progress, and ${backup.pausedDrafts?.length ?? 0} paused. Restoring replaces workouts and settings on this device.`),
       h("div", { className: "buttons" }, button("Cancel restore", () => { backupCandidate = null; show(); }),
         button("Replace with this backup", () => {
           if (backupCandidate !== backup) return;
@@ -627,7 +656,7 @@ function show() {
   if (!state.draft && ["workout", "review"].includes(view)) view = "home";
   const pages = {
     home, history: historyList, detail: historyDetail, edit: historyEditor, settings, review,
-    progress: renderProgress, suggestions: suggestionsInbox, onboarding, setup: startingSetup,
+    progress: renderProgress, info: renderInformation, suggestions: suggestionsInbox, onboarding, setup: startingSetup,
     workout: () => renderLogger(state.draft, {
       update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg"
     })
@@ -636,7 +665,7 @@ function show() {
   nav.hidden = ["onboarding", "setup"].includes(view);
   nav.replaceChildren(...[
     ["home", "Home", "⌂"], ["workout", "Workout", "▶"], ["history", "History", "≡"],
-    ["progress", "Progress", "↗"], ["settings", "Settings", "⚙"]
+    ["progress", "Progress", "↗"], ["info", "Info", "ⓘ"], ["settings", "Settings", "⚙"]
   ].filter(([page]) => page !== "workout" || state.draft).map(([page, label, icon]) => h("button", {
     type: "button", "aria-current": view === page ||
       (page === "history" && ["detail", "edit"].includes(view)) || (page === "workout" && view === "review") ? "page" : null,

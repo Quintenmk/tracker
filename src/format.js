@@ -70,11 +70,15 @@ function contextLines(session) {
   const { actual, close } = session;
   const context = close?.context ?? {};
   const week = context.weekInCycle ?? close?.weeklyRun?.week ?? 1;
+  const continuous = Number.isInteger(context.weekNumber) && context.weekNumber > 0;
   const previous = context.previousClosedWeekRunDecision;
   const latestTests = context.latestTests ?? [];
   const lines = [
-    "Program — 3 days/week (Push/Pull/Legs), each starting with 4 × 400 m at run speed, 1% incline.",
-    parts(`Week ${week} of the 4-week cycle`, context.testWeek ? "Test week" : "Regular week"),
+    continuous
+      ? "Program — Push/Pull/Legs, three sessions suggested each week. Regular sessions start with 4 × 400 m at run speed, 1% incline."
+      : "Program — 3 days/week (Push/Pull/Legs), each starting with 4 × 400 m at run speed, 1% incline.",
+    parts(continuous ? `Training week ${context.weekNumber}` : `Week ${week} of the 4-week cycle`,
+      context.testWeek ? "Test week" : "Regular week"),
     ...(latestTests.length
       ? latestTests.map(test => `Latest test — ${testText(test, context.selectedScoreStandard)}`)
       : ["Latest tests — No tests recorded yet"]),

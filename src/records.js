@@ -219,6 +219,7 @@ function sessionClose(close, sessions) {
     && optional(weekly.recommendation, entry => object(entry) && recommendation(entry)), "weekly run decision");
   const context = close.context;
   requireRecord(object(context) && [1, 2, 3, 4].includes(context.weekInCycle) && bool(context.testWeek)
+    && optional(context.weekNumber, ordinal)
     && optional(context.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(context.previousClosedWeekRunDecision, decision), "export context");
   records(context.latestTests, testSummary, "latest test results");
@@ -247,6 +248,8 @@ function validateSession(session, sessions, status) {
   if (status === "finished") {
     requireRecord(timestamp(session.finishedAt), "session finish timestamp");
     sessionClose(session.close, sessions);
+  } else {
+    requireRecord(session.finishedAt == null && session.close == null && session.revision === 1, "unfinished session status");
   }
   const revisions = session.revisions ?? [];
   records(revisions, entry => ordinal(entry.revision), "preserved session revisions");
@@ -289,14 +292,16 @@ function validateState(state) {
   settings(state.settings.variables);
   requireRecord(Array.isArray(state.sessions) && optional(state.draft, object) && object(state.suggestionStates)
     && ordinal(state.nextSessionNumber) && optional(state.anchorDate, calendarDate), "workout index");
+  requireRecord(state.pausedDrafts === undefined || Array.isArray(state.pausedDrafts), "paused workouts");
+  const drafts = [...(state.draft ? [state.draft] : []), ...(state.pausedDrafts ?? [])];
   const sessions = new Map();
-  for (const session of [...state.sessions, ...(state.draft ? [state.draft] : [])]) {
+  for (const session of [...state.sessions, ...drafts]) {
     requireRecord(object(session) && ordinal(session.number) && session.id === `session-${session.number}`
       && session.number < state.nextSessionNumber && !sessions.has(session.id), "unique session IDs");
     sessions.set(session.id, session);
   }
   for (const session of state.sessions) validateSession(session, sessions, "finished");
-  if (state.draft) validateSession(state.draft, sessions, "draft");
+  for (const session of drafts) validateSession(session, sessions, "draft");
   if (state.sessions.length) requireRecord(calendarDate(state.anchorDate), "training cycle anchor");
   records(state.painReports, entry => text(entry.id) && painReport(entry, sessions), "pain report links");
   requireRecord(unique(state.painReports.map(({id}) => id)), "unique pain report IDs");

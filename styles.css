@@ -75,6 +75,9 @@ main { max-width: 43rem; margin: 0 auto; padding: 1.25rem 1rem calc(var(--nav-he
 fieldset > legend { font-weight: 700; padding-inline: .35rem; }
 .card p:last-child { margin-bottom: 0; }
 .hero, .target-display { background: var(--soft); }
+.workout-choice { margin-block: 1.4rem; }
+.workout-choice h2 { margin-bottom: .35rem; }
+.workout-choice p { margin-top: 0; }
 .eyebrow { display: block; color: var(--brand); font-size: .73rem; font-weight: 730; letter-spacing: .065em; text-transform: uppercase; margin-bottom: .45rem; }
 .meta-row { display: flex; align-items: center; justify-content: space-between; gap: .45rem .8rem; flex-wrap: wrap; }
 .hero-day { font-size: clamp(2.2rem, 12vw, 3.8rem); margin: .4rem 0; font-weight: 800; letter-spacing: -.06em; }

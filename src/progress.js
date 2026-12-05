@@ -260,7 +260,7 @@ export function renderProgress(state) {
   return h("div", {}, h("h1", {}, "Progress"),
     h("section", { className: "card" }, h("h2", {}, "Consistency"),
       h("ul", {}, [
-        `${consistency.thisWeek} of 3 training days this plan week`,
+        `${consistency.thisWeek} training days this week`,
         `${consistency.streak} consecutive plan weeks with at least 3 training days`,
         `${consistency.last28Days} training days in the last 28 days`,
         `${consistency.totalFinished} finished workouts`

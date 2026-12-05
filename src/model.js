@@ -6,7 +6,7 @@ const TESTS = {
   "long-jump": {name: "Standing long jump", unit: "cm", lower: false},
   "sprint-50m": {name: "50 m sprint", unit: "s", lower: true},
 };
-const SCORE_ROWS = [
+export const SCORE_ROWS = Object.freeze([
   [100, 197, 19, 273, 6.7], [95, 202, 18, 268, 6.8], [90, 207, 17, 263, 6.9],
   [85, 214, 16, 256, 7.0], [80, 222, 15, 248, 7.1], [78, 227, null, 244, 7.3],
   [76, 232, 14, 240, 7.5], [74, 237, null, 236, 7.7], [72, 242, 13, 232, 7.9],
@@ -14,7 +14,7 @@ const SCORE_ROWS = [
   [64, 262, 11, 216, 8.7], [62, 267, null, 212, 8.9], [60, 272, 10, 208, 9.1],
   [50, 292, 9, 203, 9.3], [40, 312, 8, 198, 9.5], [30, 332, 7, 193, 9.7],
   [20, 352, 6, 188, 9.9], [10, 372, 5, 183, 10.1],
-];
+].map(row => Object.freeze(row)));
 
 export const DAYS = WORKOUTS;
 export const SCORE_STANDARD = "Men, years 1–2";
@@ -102,7 +102,7 @@ export function createState() {
       variants: {chest: "flat-bench", squat: "back-squat"},
       selectedScoreStandard: null,
     },
-    draft: null, sessions: [], painReports: [], weekDecisions: [], suggestionStates: {},
+    draft: null, pausedDrafts: [], sessions: [], painReports: [], weekDecisions: [], suggestionStates: {},
     variableHistory: [], baselineTests: [], independentTests: [], anchorDate: null, nextSessionNumber: 1,
   };
 }
@@ -113,7 +113,7 @@ export function localDate(date = new Date()) {
 }
 
 const compareSessions = (a, b) => a.trainingDate.localeCompare(b.trainingDate)
-  || a.startedAt.localeCompare(b.startedAt) || a.number - b.number;
+  || Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.number - b.number;
 const completed = (set) => set?.status === "completed";
 const attempted = (set) => completed(set) || set?.status === "modified";
 const numeric = (value) => typeof value === "number" && Number.isFinite(value);
@@ -125,6 +125,15 @@ const openLowerLegPain = (pain) => /shin|knee|calf|calves/i.test(pain?.location 
 function weekOf(anchor, date) {
   const difference = Date.parse(date) - Date.parse(anchor ?? date);
   return Math.max(1, Math.floor(difference / 604_800_000) + 1);
+}
+
+export function trainingSchedule(state, now = new Date()) {
+  const week = weekOf(state.anchorDate, localDate(now));
+  const testWeek = week % 4 === 0;
+  const inThisWeek = session => weekOf(state.anchorDate, session.trainingDate) === week;
+  const testDue = testWeek && !(state.sessions.some(inThisWeek) || state.pausedDrafts?.some(inThisWeek)
+    || (state.draft && inThisWeek(state.draft)));
+  return {week, testWeek, testDue};
 }
 
 function snapshotExercises(settings, day) {
@@ -178,8 +187,7 @@ export function startSession(state, day, now = new Date()) {
   if (!WORKOUTS.includes(day)) throw new RangeError("Choose Push, Pull or Legs.");
   const trainingDate = localDate(now);
   evaluateClosedWeeks(state, now);
-  const week = weekOf(state.anchorDate, trainingDate);
-  const test = week % 4 === 0 && !state.sessions.some((session) => weekOf(state.anchorDate, session.trainingDate) === week);
+  const {testDue: test} = trainingSchedule(state, now);
   const number = state.nextSessionNumber++;
   const snapshot = structuredClone({
     pullUpPhase: state.settings.pullUpPhase,
@@ -199,6 +207,23 @@ export function startSession(state, day, now = new Date()) {
       pain: {reported: null}, notes: null, tests: [], effort: null, bodyweightKg: null,
     },
   };
+  return state.draft;
+}
+
+export function pauseSession(state) {
+  if (!state.draft) return null;
+  const draft = state.draft;
+  (state.pausedDrafts ??= []).push(draft);
+  state.draft = null;
+  return draft;
+}
+
+export function resumeSession(state, id) {
+  if (state.draft) return null;
+  const paused = state.pausedDrafts ?? [];
+  const index = paused.findIndex((draft) => draft.id === id);
+  if (index < 0) return null;
+  [state.draft] = paused.splice(index, 1);
   return state.draft;
 }
 
@@ -466,7 +491,8 @@ export function listTestResults(state, active = null) {
 }
 
 function latestTestResults(state, session) {
-  const results = listTestResults(state, session);
+  const sessions = state.sessions.filter((entry) => compareSessions(entry, session) < 0);
+  const results = listTestResults({...state, sessions}, session);
   return Object.keys(TESTS).flatMap((kind) =>
     results.filter((result) => result.kind === kind && result.date <= session.trainingDate).slice(-1));
 }
@@ -514,12 +540,11 @@ function painCheck(session, reports) {
   return !painIntersects(reports, session.trainingDate, session.trainingDate);
 }
 
-function speedAtWeekClose(state, sessions, week, now) {
-  const qualifying = sessions.filter((session) => intervalEvidence(session).passed && painCheck(session, state.painReports));
-  const speed = targetSpeed(sessions[0]);
-  const previous = state.weekDecisions.findLast((decision) => decision.week === week);
+function speedAtWeekClose(state, sessions, week, now, previous) {
   const signature = JSON.stringify(sessions.map(({id, revision}) => [id, revision]));
   if (previous?.signature === signature) return null;
+  const qualifying = sessions.filter((session) => intervalEvidence(session).passed && painCheck(session, state.painReports));
+  const speed = targetSpeed(sessions[0]);
   const testWeek = week % 4 === 0;
   const sharedSpeed = numeric(speed) && qualifying.every((session) => targetSpeed(session) === speed);
   const test = testWeek && sessions.flatMap(testResults).find((row) => row.kind === "run-1000m");
@@ -560,11 +585,20 @@ function speedAtWeekClose(state, sessions, week, now) {
 export function evaluateClosedWeeks(state, now = new Date()) {
   if (!state.anchorDate) return 0;
   const currentWeek = weekOf(state.anchorDate, localDate(now));
+  if (currentWeek === 1) return 0;
   const ordered = [...state.sessions].sort(compareSessions);
+  const byWeek = new Map();
+  for (const session of ordered) {
+    const week = weekOf(state.anchorDate, session.trainingDate);
+    if (week >= currentWeek) continue;
+    if (!byWeek.has(week)) byWeek.set(week, []);
+    byWeek.get(week).push(session);
+  }
+  const previousByWeek = new Map(state.weekDecisions.map(decision => [decision.week, decision]));
   let added = 0;
   for (let week = 1; week < currentWeek; week += 1) {
-    const sessions = ordered.filter((session) => weekOf(state.anchorDate, session.trainingDate) === week);
-    const decision = speedAtWeekClose(state, sessions, week, now);
+    const sessions = byWeek.get(week) ?? [];
+    const decision = speedAtWeekClose(state, sessions, week, now, previousByWeek.get(week));
     if (!decision) continue;
     state.weekDecisions.push(decision);
     const last = sessions.at(-1);
@@ -750,8 +784,9 @@ export function finishSession(state, now = new Date()) {
   if (!session) return null;
   const prior = [...state.sessions].filter((entry) => compareSessions(entry, session) < 0).sort(compareSessions);
   const previous = prior.findLast((entry) => entry.day === session.day);
+  const priorIds = new Set(prior.map(({id}) => id));
   const earlierSuggestions = listSuggestions(state).filter((entry) =>
-    entry.sourceSessionId && entry.day === session.day && ["pending", "declined", "superseded"].includes(entry.status));
+    priorIds.has(entry.sourceSessionId) && entry.day === session.day && ["pending", "declined", "superseded"].includes(entry.status));
   if (!state.anchorDate) state.anchorDate = session.trainingDate;
   const week = weekOf(state.anchorDate, session.trainingDate);
   const previousClosedWeek = state.weekDecisions.filter((decision) => decision.week < week)
@@ -765,7 +800,7 @@ export function finishSession(state, now = new Date()) {
     variables: state.settings.variables, recommendations, blockedRules, earlierSuggestions,
     displayedVariableIds: displayedVariables(session), previousSession: previousSessionView(previous), weeklyRun,
     context: {
-      weekInCycle: ((week - 1) % 4) + 1, testWeek: week % 4 === 0,
+      weekNumber: week, weekInCycle: ((week - 1) % 4) + 1, testWeek: week % 4 === 0,
       latestTests: latestTestResults(state, session), selectedScoreStandard: state.settings.selectedScoreStandard,
       previousClosedWeekRunDecision: previousClosedWeek ?? null, openPainReports,
     },
@@ -773,6 +808,7 @@ export function finishSession(state, now = new Date()) {
   session.status = "finished";
   session.finishedAt = now.toISOString();
   state.sessions.push(session);
+  state.sessions.sort(compareSessions);
   state.draft = null;
   evaluateClosedWeeks(state, now);
   return session;
