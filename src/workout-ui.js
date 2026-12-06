@@ -19,7 +19,7 @@ let openedItem;
 
 export function editWorkoutTemplate(template) {
   draft = template ? structuredClone(template) : { name: "", items: [] };
-  category = "Push";
+  category = null;
   query = "";
   openedItem = null;
 }
@@ -124,14 +124,32 @@ function itemEditor(state, entry, item, index, refresh) {
 }
 
 function cataloguePicker(catalogue, { save, refresh }) {
-  const results = h("ul", { className: "catalog-results" });
+  const results = h("ul", { id: "catalogue-results", className: "catalog-results" });
+  const feedback = h("p", { className: "catalog-feedback muted", role: "status" });
   const search = h("input", { type: "search", value: query,
+    "aria-controls": results.id,
     onInput: event => { query = event.target.value; renderResults(); } });
+  const filters = categories.map(([key, chinese]) => h("button", {
+    type: "button", "data-category": key, "aria-controls": results.id,
+    onClick: () => { category = category === key ? null : key; renderResults(); }
+  }, t(key, chinese)));
   function renderResults() {
+    for (const filter of filters) {
+      const selected = filter.dataset.category === category;
+      filter.setAttribute("aria-pressed", String(selected));
+      filter.classList.toggle("selected", selected);
+    }
+    custom.hidden = category === "Cardio" || category === "Fitness test";
     const normalize = value => value.normalize("NFKC").toLocaleLowerCase().replace(/\s*[×x]\s*(?=\d)/gu, "x");
-    const words = normalize(query).trim().split(/\s+/u);
+    const words = normalize(query).trim().split(/\s+/u).filter(Boolean);
+    if (!category && !words.length) {
+      results.replaceChildren();
+      results.hidden = true;
+      feedback.textContent = t("Search all exercises or choose a category.", "搜索全部动作或选择类别。");
+      return;
+    }
     const matches = catalogue.filter(entry => {
-      if (entry.category ? entry.category !== category : !entry.days.includes(category)) return false;
+      if (category && (entry.category ? entry.category !== category : !entry.days.includes(category))) return false;
       const description = normalize([entry.name, entry.equipment, catalogueName(entry), term(entry.equipment), ...(entry.keywords ?? [])].join(" "));
       const compact = description.replace(/\s+/gu, "");
       return words.every(word => description.includes(word) || compact.includes(word));
@@ -140,27 +158,14 @@ function cataloguePicker(catalogue, { save, refresh }) {
       h("div", {}, h("strong", {}, catalogueName(entry)), h("small", { className: "muted" }, term(entry.equipment))),
       h("button", { type: "button", "aria-label": t(`Add ${entry.name}`, `添加${catalogueName(entry)}`),
         onClick: () => addExercise(entry, refresh) }, t("Add", "添加")))));
-    if (!matches.length) results.append(h("li", {}, t("No matching exercises", "没有匹配的动作")));
+    results.hidden = matches.length === 0;
+    feedback.textContent = matches.length ? "" : t("No matching exercises", "没有匹配的动作");
   }
-  renderResults();
   const name = h("input", { type: "text", required: true, maxLength: 80 });
   const instruction = h("textarea", { maxLength: 240, rows: 2 });
   const weighted = h("input", { type: "checkbox", checked: true });
-  return h("section", { className: "card" },
-    h("h2", {}, t("Add exercises", "添加动作")),
-    h("div", { className: "catalog-tabs", "aria-label": t("Exercise categories", "动作类别") },
-      categories.map(([key, chinese]) => h("button", { type: "button", "aria-pressed": String(category === key),
-        className: category === key ? "selected" : "", onClick: () => { category = key; query = ""; refresh(); } }, t(key, chinese)))),
-    h("form", { className: "catalog-search", role: "search", onSubmit: event => {
-      event.preventDefault();
-      query = search.value;
-      renderResults();
-    } },
-    field(t("Search exercises", "搜索动作"), search),
-    h("button", { type: "submit" }, t("Search", "搜索"))),
-    results,
-    ["Push", "Pull", "Legs"].includes(category) ? h("details", {},
-      h("summary", {}, t("Create a custom exercise", "创建自定义动作")),
+  const custom = h("details", {},
+    h("summary", {}, t("Create a custom exercise", "创建自定义动作")),
       h("form", { onSubmit: event => {
         event.preventDefault();
         let exercise;
@@ -171,7 +176,19 @@ function cataloguePicker(catalogue, { save, refresh }) {
       field(t("Exercise name", "动作名称"), name),
       field(t("Short instructions (optional)", "简短说明（可选）"), instruction),
       h("label", { className: "checkbox-field" }, weighted, t("Log weight as well as reps", "记录重量和次数")),
-      h("button", { type: "submit" }, t("Create and add", "创建并添加")))) : null);
+      h("button", { type: "submit" }, t("Create and add", "创建并添加"))));
+  renderResults();
+  return h("section", { className: "card" },
+    h("h2", {}, t("Add exercises", "添加动作")),
+    h("form", { className: "catalog-search", role: "search", onSubmit: event => {
+      event.preventDefault();
+      query = search.value;
+      renderResults();
+    } },
+    field(t("Search exercises", "搜索动作"), search),
+    h("button", { type: "submit" }, t("Search", "搜索"))),
+    h("div", { className: "catalog-tabs", role: "group", "aria-label": t("Exercise categories", "动作类别") }, filters),
+    feedback, results, custom);
 }
 
 export function renderWorkoutEditor(state, { save, refresh, back }) {
@@ -189,9 +206,11 @@ export function renderWorkoutEditor(state, { save, refresh, back }) {
       save(next => form.id ? updateWorkout(next, form.id, form, form.version) : createWorkout(next, form), { after: back });
     } },
     field(t("Workout name", "训练名称"), name),
-    draft.items.length ? h("ol", { className: "program-exercises" },
-      draft.items.map((item, index) => itemEditor(state, byId.get(item.catalogId), item, index, refresh))) :
-      h("p", { className: "muted" }, t("Add exercises below to build your workout.", "从下方添加动作，制定训练计划。")),
+    h("section", { className: "builder-exercises", "aria-labelledby": "builder-exercises-heading" },
+      h("h2", { id: "builder-exercises-heading" }, t("Exercises", "动作")),
+      draft.items.length ? h("ol", { className: "program-exercises" },
+        draft.items.map((item, index) => itemEditor(state, byId.get(item.catalogId), item, index, refresh))) :
+        h("p", { className: "muted" }, t("No exercises added yet", "尚未添加动作"))),
     h("button", { type: "submit", className: "primary full", disabled: !draft.items.length }, t("Save workout plan", "保存训练计划"))),
     draft.id ? h("details", {}, h("summary", {}, t("Archive workout plan", "归档训练计划")),
       h("p", { className: "muted" }, t("Hide this plan from Home. Its training history stays available.", "在首页隐藏此计划，训练历史仍可查看。")),

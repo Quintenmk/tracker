@@ -1,10 +1,10 @@
 import { h } from "./dom.js";
 import { openDatabase, readState, StaleStateError, writeState } from "./db.js";
 import {
-  createState, evaluateClosedWeeks, finishSession, pauseSession, removePausedSession, resumeSession,
+  createState, finishSession, pauseSession, removePausedSession, resumeSession,
   SCORE_STANDARD, settlePain, startNamedSession
 } from "./model.js";
-import { listWorkouts, migrateLegacyWorkoutTemplates } from "./workouts.js";
+import { listWorkouts } from "./workouts.js";
 import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./workout-ui.js";
 
 import { renderLogger } from "./logger.js";
@@ -238,9 +238,7 @@ function home(state) {
             h("button", { type: "button",
               "aria-label": t("Edit " + template.name, "编辑" + template.name), onClick: () => edit(template) },
               t("Edit", "编辑")))))) :
-        h("p", { className: "muted" }, t("Name a workout and add the exercises you want to do.", "为训练命名并添加想做的动作。")),
-      state.draft && workouts.length ? h("p", { className: "muted" },
-        t("Starting another workout pauses the current one.", "开始另一项训练会暂停当前训练。")) : null),
+        h("p", { className: "muted" }, t("Name a workout and add the exercises you want to do.", "为训练命名并添加想做的动作。"))),
     paused.length ? h("section", { className: "workout-choice" }, h("h2", {}, t("Paused workouts", "暂停的训练")),
       h("div", { className: "stack" }, paused.map(draft => h("div", { className: "paused-workout" }, h("button", {
           type: "button", className: "day-card", onClick: () => resume(draft.id),
@@ -341,10 +339,7 @@ function review(state) {
   });
   const missing = reviewMissing(session);
   function finish() {
-    save(next => {
-      finishSession(next);
-      evaluateClosedWeeks(next);
-    }, { after: () => {
+    save(next => finishSession(next), { after: () => {
       completedSession = session.id;
       feedback([18, 45, 28]);
       openSessionId = session.id;
@@ -550,7 +545,7 @@ function backupPanel() {
       h("div", { className: "buttons" }, button(t("Cancel restore", "取消恢复"), () => { backupCandidate = null; show(); }),
         button(t("Replace with this backup", "用此备份恢复"), () => {
           if (backupCandidate !== backup) return;
-          save(next => { replaceState(next, backup); migrateLegacyWorkoutTemplates(next); }, { after: () => {
+          save(next => replaceState(next, backup), { after: () => {
             backupCandidate = null;
             go(saved.state.draft ? "workout" : "home");
           } });
@@ -633,15 +628,19 @@ function show() {
   renderUpdate();
 }
 
+function canReload() {
+  return !["workout", "review", "edit", "builder"].includes(view);
+}
+
 function renderUpdate() {
-  updateNotice.hidden = !waitingWorker || !saved || !!saved.state.draft || ["edit", "builder"].includes(view);
+  updateNotice.hidden = !waitingWorker || !saved || !canReload();
   if (updateNotice.hidden) return;
   updateNotice.replaceChildren(h("div", { className: "banner" },
     h("p", { role: "status" }, t("New version available", "发现新版本")),
     button(t("Reload", "重新加载"), async () => {
       await saveQueue;
       const current = await readState(db).catch(() => null);
-      if (!current || current.state.draft || failedChanges.length || !waitingWorker) return;
+      if (!current || !canReload() || failedChanges.length || !waitingWorker) return;
       reloadRequested = true;
       waitingWorker.postMessage({ type: "ACTIVATE_UPDATE" });
     })));
@@ -665,8 +664,12 @@ async function prepareOffline() {
     observe();
     reportWaiting();
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloadRequested) location.reload();
+      waitingWorker = null;
+      renderUpdate();
+      if (reloadRequested && canReload() && !failedChanges.length) location.reload();
+      reloadRequested = false;
     });
+    if (navigator.onLine) registration.update().catch(() => {});
     await navigator.serviceWorker.ready;
     offlineStatus = "ready";
   } catch {
@@ -693,12 +696,6 @@ try {
   applyLanguage(saved.state.settings.language);
   setStatus(t("Saved on device", "已保存到此设备"));
   show();
-  const evaluated = structuredClone(saved.state);
-  evaluateClosedWeeks(evaluated);
-  migrateLegacyWorkoutTemplates(evaluated);
-  if (JSON.stringify(evaluated) !== JSON.stringify(saved.state)) {
-    save(state => { evaluateClosedWeeks(state); migrateLegacyWorkoutTemplates(state); });
-  }
 } catch (error) {
   main.replaceChildren(h("h1", {}, t("Could not open workouts", "无法打开训练记录")),
     h("p", {}, displayError(error, "无法读取设备上的数据。")),

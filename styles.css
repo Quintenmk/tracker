@@ -112,6 +112,10 @@ fieldset > legend { font-weight: 700; padding-inline: .35rem; }
 .template-card h3 { margin: 0 0 .25rem; }
 .template-actions, .catalog-tabs { display: flex; flex-wrap: wrap; gap: .35rem; }
 .catalog-tabs button { flex: 1 1 max-content; }
+.builder-exercises { margin-block: 1rem; }
+.builder-exercises > p { margin-block: .35rem 0; }
+.catalog-feedback { margin-block: .55rem; }
+.catalog-feedback:empty { display: none; }
 .checkbox-field { display: flex; align-items: center; gap: .55rem; min-height: 48px; margin-block: .4rem; }
 .program-exercises, .catalog-results { list-style: none; padding: 0; margin: .55rem 0; }
 .program-exercise { border-block-start: 1px solid var(--line); }

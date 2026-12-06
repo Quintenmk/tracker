@@ -240,21 +240,6 @@ function exerciseSection(exercises) {
   return h("section", { className: "card" }, h("h2", {}, t("Exercise trends", "动作趋势")), selector, output);
 }
 
-function runSection(runs) {
-  const series = (label, key) => {
-    const rows = runs.filter(row => row[key] != null).map(row => ({ date: row.date, value: row[key] }));
-    return rows.length ? chart(label, "km/h", null, rows) : null;
-  };
-  return h("section", { className: "card" }, h("h2", {}, term("Run speed")),
-    series("Planned run speed", "target"),
-    series("Recorded speed across all four intervals", "actual"),
-    runs.length ? dataTable(t("Run speed by workout", "各次训练的跑速"), [term("Workout"), t("Target", "目标"), t("Recorded", "实际记录")], runs.map(row => [
-      `${row.date} · #${row.number}`,
-      row.target == null ? term("Not set") : formatValue(row.target, "km/h"),
-      row.actual == null ? t("No uniform completed interval result", "没有四组完整且跑速一致的记录") : formatValue(row.actual, "km/h")
-    ])) : h("p", { className: "muted" }, t("Finish a workout to see your run speed.", "完成一次训练后即可查看跑速。")));
-}
-
 function testsSection(tests, standard) {
   const names = new Set(tests.map(test => test.name));
   const charts = [...names].map(name => {
@@ -274,7 +259,7 @@ function testsSection(tests, standard) {
 }
 
 export function renderProgress(state) {
-  const { consistency, exercises, runs, tests } = summarizeProgress(state);
+  const { consistency, exercises, tests } = summarizeProgress(state);
   return h("div", {}, h("h1", {}, t("Progress", "训练进展")),
     h("section", { className: "card" }, h("h2", {}, t("Consistency", "训练规律")),
       h("ul", {}, [
@@ -283,6 +268,6 @@ export function renderProgress(state) {
         t(`${consistency.last28Days} training days in the last 28 days`, `过去 28 天共训练 ${consistency.last28Days} 天`),
         t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
-    exerciseSection(exercises), runs.length ? runSection(runs) : null,
+    exerciseSection(exercises),
     testsSection(tests, state.settings.selectedScoreStandard));
 }

@@ -7,9 +7,10 @@ const isTimed = item => item.kind === "cardio" || item.kind === "fitness-test";
 const int = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const measurement = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 
-export function listWorkouts(state, {includeArchived = false} = {}) {
-  const rows = state.workouts ?? [];
-  return includeArchived ? [...rows] : rows.filter(workout => !workout.archived);
+export function listWorkouts(state, {includeArchived = false, includeLegacyCopies = false} = {}) {
+  return (state.workouts ?? []).filter(workout =>
+    (includeArchived || !workout.archived) &&
+    (includeLegacyCopies || workout.version > 1 || !workout.id.startsWith("workout-legacy-")));
 }
 
 export function workoutById(state, id) {
