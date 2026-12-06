@@ -1,0 +1,203 @@
+import { h } from "./dom.js";
+import { translatedInstruction } from "./exercise-zh.js";
+import { t } from "./i18n.js";
+import { createCustomExercise, exerciseCatalog } from "./programs.js";
+import { createWorkout, createWorkoutItem, removeWorkout, updateWorkout, workoutLoadOptions } from "./workouts.js";
+import { term } from "./terms.js";
+
+const categories = [
+  ["Push", "推"], ["Pull", "拉"], ["Legs", "腿"], ["Cardio", "有氧"], ["Fitness test", "体能测试"]
+];
+const button = (label, onClick, className) => h("button", { type: "button", className, onClick }, label);
+const field = (label, control) => h("label", { className: "field" }, h("span", {}, label), control);
+const catalogueName = entry => entry.id.startsWith("custom-") ? entry.name : term(entry.name);
+
+let draft;
+let category;
+let query;
+let openedItem;
+
+export function editWorkoutTemplate(template) {
+  draft = template ? structuredClone(template) : { name: "", items: [] };
+  category = "Push";
+  query = "";
+  openedItem = null;
+}
+
+export function closeWorkoutEditor() {
+  draft = null;
+}
+
+function isTimed(entry) {
+  return entry.kind === "cardio" || entry.kind === "fitness-test";
+}
+
+function addExercise(entry, refresh) {
+  draft.items.push(createWorkoutItem(entry));
+  openedItem = null;
+  query = "";
+  refresh();
+}
+
+function numeric(item, name, label, { min, max, step = 1, required = false } = {}) {
+  return field(label, h("input", { type: "number", inputMode: step === 1 ? "numeric" : "decimal",
+    min, max, step, required, value: item[name] ?? "", onInput: event => {
+      const { value, valueAsNumber } = event.target;
+      if (!value) {
+        if (required) item[name] = null;
+        else delete item[name];
+      } else item[name] = valueAsNumber;
+    } }));
+}
+
+function itemSummary(item, entry) {
+  if (isTimed(entry)) return [
+    item.sets > 1 ? t(`${item.sets} efforts`, `${item.sets} 次`) : null,
+    item.distanceM != null ? t(`${item.distanceM} m`, `${item.distanceM} 米`) : null,
+    item.durationS != null ? t(`${item.durationS} s`, `${item.durationS} 秒`) : null
+  ].filter(Boolean).join(" · ");
+  const reps = item.repsMin == null ? "" : ` × ${item.repsMin}${item.repsMin === item.repsMax ? "" : `–${item.repsMax}`}`;
+  return t(`${item.sets} sets${reps}`, `${item.sets} 组${reps}`);
+}
+
+function latestKg(state, catalogId) {
+  for (const session of [...state.sessions].reverse()) {
+    const plan = session.snapshot.exercises.find(exercise => (exercise.catalogId ?? exercise.variableId ?? exercise.id) === catalogId);
+    const log = plan && session.actual.exercises.find(entry => entry.exerciseId === plan.id);
+    for (const set of [...(log?.sets ?? [])].reverse()) {
+      const loads = [set.load, set.sides?.left?.load, set.sides?.right?.load];
+      const values = [...new Set(loads.filter(load => load?.unit === "kg" && load.value != null).map(load => load.value))];
+      if (values.length) return values.length === 1 ? values[0] : null;
+    }
+  }
+  return null;
+}
+
+function itemEditor(state, entry, item, index, refresh) {
+  const move = direction => {
+    const destination = index + direction;
+    [draft.items[index], draft.items[destination]] = [draft.items[destination], item];
+    openedItem = item.id;
+    refresh();
+  };
+  const timed = isTimed(entry);
+  const count = timed ? t("Attempts or intervals", "尝试或间歇次数") : t("Sets", "组数");
+  const metrics = entry.metrics ?? [];
+  const summary = h("span", { className: "muted" }, itemSummary(item, entry));
+  const weights = h("p", { className: "muted", role: "status" });
+  const updateWeights = () => {
+    const options = workoutLoadOptions(latestKg(state, entry.id), item.loadStepKg);
+    weights.textContent = options?.length
+      ? t(`Nearby weights (kg) · ${options.join(", ")}`, `附近可用重量（公斤） · ${options.join("、")}`)
+      : t("Log a weight and enter a step to see nearby loads. For example, 10 kg with a 2 kg step gives 2, 4, 6, 8 and 10 kg, and continues upward.",
+        "记录重量并填写每档增量后，会显示附近可用的重量。例如，用 10 公斤训练、每档相差 2 公斤时，可用重量为 2、4、6、8、10 公斤，并可继续向上增加。");
+  };
+  if (entry.load?.[0] === "kg") updateWeights();
+  return h("li", {}, h("details", { className: "program-exercise", open: openedItem === item.id,
+    onInput: () => { summary.textContent = itemSummary(item, entry); },
+    onToggle: event => {
+      if (!event.currentTarget.isConnected) return;
+      if (event.currentTarget.open) openedItem = item.id;
+      else if (openedItem === item.id) openedItem = null;
+    } },
+    h("summary", {}, h("strong", {}, catalogueName(entry)), summary),
+    entry.instruction ? h("p", { className: "muted" }, translatedInstruction(entry.instruction, entry.id, entry.name)) : null,
+    h("div", { className: "program-fields" },
+      numeric(item, "sets", count, { min: 1, max: 50, required: true }),
+      !timed && entry.repsMin != null ? [
+        numeric(item, "repsMin", t("Min reps", "最少次数"), { min: 1, max: 500, required: true }),
+        numeric(item, "repsMax", t("Max reps", "最多次数"), { min: 1, max: 500, required: true })
+      ] : null,
+      timed && metrics.includes("distanceM") ? numeric(item, "distanceM", t("Target distance (m)", "目标距离（米）"), { min: 1, max: 1000000, step: "any" }) : null,
+      (timed && metrics.includes("elapsedS")) || entry.kind === "hold" ?
+        numeric(item, "durationS", t("Target time (s)", "目标用时（秒）"), { min: 1, max: 86400, step: "any" }) : null,
+      timed && metrics.includes("inclinePct") ? numeric(item, "inclinePct", t("Target incline (%)", "目标坡度（%）"), { min: 0, max: 40, step: "any" }) : null,
+      numeric(item, "restS", t("Rest timer (s)", "休息计时（秒）"), { min: 0, max: 3600, required: true })),
+    entry.load?.[0] === "kg" ? h("details", {}, h("summary", {}, t("Equipment weight step", "器械重量增量")),
+      h("p", { className: "muted" }, t("This is the difference between adjacent weights on your equipment.", "这是器械相邻两档之间的重量差。")),
+      h("div", { onInput: updateWeights }, numeric(item, "loadStepKg", t("Step (kg)", "每档增量（公斤）"), { min: ".01", max: 1000, step: "any" })),
+      weights) : null,
+    h("div", { className: "buttons" },
+      index > 0 ? button(t("Move up", "上移"), () => move(-1)) : null,
+      index < draft.items.length - 1 ? button(t("Move down", "下移"), () => move(1)) : null,
+      button(t("Remove exercise", "移除动作"), () => { draft.items.splice(index, 1); refresh(); }, "danger"))));
+}
+
+function cataloguePicker(catalogue, { save, refresh }) {
+  const results = h("ul", { className: "catalog-results" });
+  const search = h("input", { type: "search", value: query,
+    onInput: event => { query = event.target.value; renderResults(); } });
+  function renderResults() {
+    const normalize = value => value.normalize("NFKC").toLocaleLowerCase().replace(/\s*[×x]\s*(?=\d)/gu, "x");
+    const words = normalize(query).trim().split(/\s+/u);
+    const matches = catalogue.filter(entry => {
+      if (entry.category ? entry.category !== category : !entry.days.includes(category)) return false;
+      const description = normalize([entry.name, entry.equipment, catalogueName(entry), term(entry.equipment), ...(entry.keywords ?? [])].join(" "));
+      const compact = description.replace(/\s+/gu, "");
+      return words.every(word => description.includes(word) || compact.includes(word));
+    });
+    results.replaceChildren(...matches.map(entry => h("li", {},
+      h("div", {}, h("strong", {}, catalogueName(entry)), h("small", { className: "muted" }, term(entry.equipment))),
+      h("button", { type: "button", "aria-label": t(`Add ${entry.name}`, `添加${catalogueName(entry)}`),
+        onClick: () => addExercise(entry, refresh) }, t("Add", "添加")))));
+    if (!matches.length) results.append(h("li", {}, t("No matching exercises", "没有匹配的动作")));
+  }
+  renderResults();
+  const name = h("input", { type: "text", required: true, maxLength: 80 });
+  const instruction = h("textarea", { maxLength: 240, rows: 2 });
+  const weighted = h("input", { type: "checkbox", checked: true });
+  return h("section", { className: "card" },
+    h("h2", {}, t("Add exercises", "添加动作")),
+    h("div", { className: "catalog-tabs", "aria-label": t("Exercise categories", "动作类别") },
+      categories.map(([key, chinese]) => h("button", { type: "button", "aria-pressed": String(category === key),
+        className: category === key ? "selected" : "", onClick: () => { category = key; query = ""; refresh(); } }, t(key, chinese)))),
+    h("form", { className: "catalog-search", role: "search", onSubmit: event => {
+      event.preventDefault();
+      query = search.value;
+      renderResults();
+    } },
+    field(t("Search exercises", "搜索动作"), search),
+    h("button", { type: "submit" }, t("Search", "搜索"))),
+    results,
+    ["Push", "Pull", "Legs"].includes(category) ? h("details", {},
+      h("summary", {}, t("Create a custom exercise", "创建自定义动作")),
+      h("form", { onSubmit: event => {
+        event.preventDefault();
+        let exercise;
+        const values = { name: name.value, instruction: instruction.value, weighted: weighted.checked };
+        save(next => { exercise = createCustomExercise(next, values); },
+          { refresh: false, after: () => { if (draft) addExercise(exercise, refresh); } });
+      } },
+      field(t("Exercise name", "动作名称"), name),
+      field(t("Short instructions (optional)", "简短说明（可选）"), instruction),
+      h("label", { className: "checkbox-field" }, weighted, t("Log weight as well as reps", "记录重量和次数")),
+      h("button", { type: "submit" }, t("Create and add", "创建并添加")))) : null);
+}
+
+export function renderWorkoutEditor(state, { save, refresh, back }) {
+  const catalogue = exerciseCatalog(state);
+  const byId = new Map(catalogue.map(entry => [entry.id, entry]));
+  const name = h("input", { type: "text", value: draft.name, maxLength: 80, required: true,
+    placeholder: t("e.g. Monday gym", "例如：周一健身"),
+    onInput: event => { draft.name = event.target.value; } });
+  return h("section", { className: "programs" },
+    button(t("Back to Home", "返回首页"), back),
+    h("h1", {}, draft.id ? t("Edit workout plan", "编辑训练计划") : t("New workout", "新建训练")),
+    h("form", { className: "card", onSubmit: event => {
+      event.preventDefault();
+      const form = structuredClone(draft);
+      save(next => form.id ? updateWorkout(next, form.id, form, form.version) : createWorkout(next, form), { after: back });
+    } },
+    field(t("Workout name", "训练名称"), name),
+    draft.items.length ? h("ol", { className: "program-exercises" },
+      draft.items.map((item, index) => itemEditor(state, byId.get(item.catalogId), item, index, refresh))) :
+      h("p", { className: "muted" }, t("Add exercises below to build your workout.", "从下方添加动作，制定训练计划。")),
+    h("button", { type: "submit", className: "primary full", disabled: !draft.items.length }, t("Save workout plan", "保存训练计划"))),
+    draft.id ? h("details", {}, h("summary", {}, t("Archive workout plan", "归档训练计划")),
+      h("p", { className: "muted" }, t("Hide this plan from Home. Its training history stays available.", "在首页隐藏此计划，训练历史仍可查看。")),
+      button(t("Archive this plan", "归档此计划"), () => {
+        const {id} = draft;
+        save(next => removeWorkout(next, id), { after: back });
+      }, "danger")) : null,
+    cataloguePicker(catalogue, { save, refresh }));
+}

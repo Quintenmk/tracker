@@ -108,8 +108,10 @@ fieldset > legend { font-weight: 700; padding-inline: .35rem; }
 .paused-confirm { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--line); padding: .62rem .8rem; border-radius: .8rem; }
 .paused-confirm p { margin: 0; }
 .programs > button:first-child { margin-bottom: .85rem; }
-.program-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
-.program-tabs button { padding-inline: .35rem; min-width: 0; }
+.template-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; border: 1px solid var(--line); border-radius: .9rem; padding: .65rem .8rem; }
+.template-card h3 { margin: 0 0 .25rem; }
+.template-actions, .catalog-tabs { display: flex; flex-wrap: wrap; gap: .35rem; }
+.catalog-tabs button { flex: 1 1 max-content; }
 .checkbox-field { display: flex; align-items: center; gap: .55rem; min-height: 48px; margin-block: .4rem; }
 .program-exercises, .catalog-results { list-style: none; padding: 0; margin: .55rem 0; }
 .program-exercise { border-block-start: 1px solid var(--line); }

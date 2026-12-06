@@ -1,5 +1,7 @@
 import { h } from "./dom.js";
-import { setLine, targetText } from "./format.js";
+import {
+  blockFields, blockResultDiffers, effortName, exerciseName, isMeasuredBlock, recordedSamples, setLine, targetText, testVenueChoices
+} from "./format.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { term } from "./terms.js";
 
@@ -45,6 +47,9 @@ function auditField(field) {
     reps: "Reps", holdS: "Hold (s)", loweringS: "Lowering (s)", load: "Load", unit: "Unit",
     assistanceKg: "Assistance (kg)", heightCm: "Height (cm)", qualifyingReps: "Clean reps",
     value: "Amount", exercise: "Exercise", status: "Status", notes: "Notes", reason: "Reason", method: "Entry method",
+    distanceM: "Distance (m)", distanceCm: "Distance (cm)", elapsedS: "Time (s)", speedKmh: "Speed (km/h)",
+    inclinePct: "Incline (%)", strictReps: "Strict reps", venue: "Venue", valid: "Validity",
+    timing: "Effort window", restWindow: "Rest window", source: "Source", startAt: "Start", endAt: "End",
   };
   const chinese = {
     run: "跑步", exercises: "训练动作", sets: "组", segments: "分段", status: "状态", equipment: "器械",
@@ -60,6 +65,7 @@ function auditField(field) {
     stopped: "停下或暂停", slowed: "减速", heldRails: "扶扶手", attemptedAsPrescribed: "按计划开始",
     strictReps: "严格动作次数", distanceCm: "距离（厘米）", replacement: "替代训练", activity: "活动",
     kind: "类型", scope: "范围", covers: "涵盖分段", stability: "稳定性", jump: "跳跃",
+    timing: "训练时段", restWindow: "休息时段", source: "来源", startAt: "开始", endAt: "结束",
     confirmed: "已确认", asPlannedConfirmation: "按计划完成的确认", plannedSegmentIds: "计划分段列表",
     negatives: "离心训练", formClean: "动作标准", exerciseId: "动作编号",
   };
@@ -72,13 +78,13 @@ function auditPath(session, revision, path) {
   if (category !== "actual" || section !== "exercises") return path.split(".").slice(1).map(auditField).join(" · ");
   const plan = session.snapshot.exercises[Number(exerciseIndex)];
   if (!plan) return path;
-  if (collection !== "sets") return [term(plan.name), auditField(collection ?? "exercise")].join(" · ");
+  if (collection !== "sets") return [exerciseName(plan), auditField(collection ?? "exercise")].join(" · ");
   const currentActual = session.revision === revision ? session.actual
     : session.revisions?.find(entry => entry.revision === revision)?.actual;
   const previousActual = session.revisions?.find(entry => entry.revision === revision - 1)?.actual;
   const lookup = (actual) => actual?.exercises.find(entry => entry.exerciseId === plan.id)?.sets[Number(setIndex)];
   const ordinal = lookup(currentActual)?.ordinal ?? lookup(previousActual)?.ordinal ?? Number(setIndex) + 1;
-  return [term(plan.name), t(`Set ${ordinal}`, `第 ${ordinal} 组`), ...tail.map(auditField)].join(" · ");
+  return [exerciseName(plan), effortName(plan, ordinal), ...tail.map(auditField)].join(" · ");
 }
 
 function renderAudit(session) {
@@ -98,16 +104,19 @@ function renderAudit(session) {
 }
 
 export function renderHistorySets(session) {
-  return h("section", { className: "history-set-list" }, h("h2", {}, t("Planned and actual sets", "计划与实际完成")),
+  const heading = session.snapshot.workout ? t("Planned and actual results", "计划与实际完成") :
+    t("Planned and actual sets", "计划与实际完成");
+  return h("section", { className: "history-set-list" }, h("h2", {}, heading),
     session.snapshot.exercises.map(plan => {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
-      return h("article", {className: "card"}, h("h3", {}, term(plan.name)),
+      return h("article", {className: "card"}, h("h3", {}, exerciseName(plan)),
         h("p", {className: "muted"}, targetText(plan)),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>
           h("div", {className: "history-set-row"},
-            h("div", {}, h("strong", {}, t(`Set ${ordinal}`, `第 ${ordinal} 组`)), " · ",
-              slot ? targetText({...plan, setCount: 1}) : t("Extra set", "额外组")),
-            h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true))))));
+            h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
+              slot ? targetText({...plan, setCount: 1}) : isMeasuredBlock(plan) ? t("Extra result", "额外结果") : t("Extra set", "额外组")),
+            h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true, undefined,
+              result?.plannedSetId ? recordedSamples(session.actual, result.plannedSetId, true) : []))))));
     }),
     renderAudit(session));
 }
@@ -150,7 +159,10 @@ function setEditor(session, plan, row) {
   const measures = new Map();
   const metric = (key, label, whole = false) => measures.set(key, numberField(label, before[key], whole));
   const level = plan.kind;
-  if (level === "hold") {
+  const timed = isMeasuredBlock(plan);
+  if (timed) {
+    for (const {key, label, whole} of blockFields(plan, before)) metric(key, t(...label), whole);
+  } else if (level === "hold") {
     metric("holdS", t("Actual hold (s)", "实际保持时长（秒）"));
     if (plan.id === "flexed-hang" || before.loweringS != null) metric("loweringS", t("Actual lowering time (s)", "实际下放时间（秒）"));
   } else if (level !== "sided") metric("reps", t("Actual reps", "实际次数"), true);
@@ -160,6 +172,11 @@ function setEditor(session, plan, row) {
     metric("loweringS", t("Actual lowering time (s)", "实际下放时间（秒）"));
   }
   if (level === "jumps") metric("heightCm", t("Actual box height (cm)", "实际跳箱高度（厘米）"));
+  const venueChoices = testVenueChoices(plan, before.venue);
+  const venue = venueChoices ? options(venueChoices, before.venue ?? "") : level === "fitness-test" || before.venue != null
+    ? h("input", {type: "text", value: before.venue ?? ""}) : null;
+  const valid = level === "fitness-test" ? options([["", missing()], ["yes", t("Yes", "是")], ["no", t("No", "否")]],
+    before.valid == null ? "" : before.valid ? "yes" : "no") : null;
   const weighted = level == null && (plan.target || before.load) || level === "assisted" && before.load;
   const load = weighted ? loadFields(t("Actual load", "实际重量"), t("Actual load unit", "实际重量单位"), before.load, "kg") : null;
   const sides = level === "sided" ? ["left", "right"].map(side => {
@@ -176,27 +193,37 @@ function setEditor(session, plan, row) {
     sides.flatMap(side => [...side.load.inputs, side.reps.input]))) {
     control.addEventListener("input", markStarted);
   }
+  venue?.addEventListener("input", markStarted);
+  venue?.addEventListener("change", markStarted);
+  valid?.addEventListener("change", markStarted);
   exercise.addEventListener("change", () => {
     load?.clear();
     load?.setUnit("kg");
     status.value = exercise.value === plan.name ? "completed" : "modified";
   });
   const view = h("details", {},
-    h("summary", {}, t(`Edit set ${ordinal}`, `编辑第 ${ordinal} 组`)),
-    h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${slot ? targetText({...plan, setCount: 1}) : t("Extra set", "额外组")}`),
-    field(t("Set status", "本组状态"), status),
+    h("summary", {}, timed ? t(`Edit ${effortName(plan, ordinal, "en").toLowerCase()}`, `编辑${effortName(plan, ordinal)}`)
+      : t(`Edit set ${ordinal}`, `编辑第 ${ordinal} 组`)),
+    h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${slot ? targetText({...plan, setCount: 1}) :
+      timed ? t("Extra result", "额外结果") : t("Extra set", "额外组")}`),
+    field(timed ? t("Result status", "结果状态") : t("Set status", "本组状态"), status),
     variants.length > 1 ? field(t("Exercise performed", "实际动作"), exercise) : null,
     [...measures.values()].map(item => item.view),
+    venue && field(t("Test venue", "测试场地"), venue),
+    valid && field(t("Valid attempt?", "这次测试有效吗？"), valid),
     load?.view,
     sides.map(({side, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? t("Left", "左侧") : t("Right", "右侧")), load.view, reps.view)),
-    field(t("Set reason or note", "本组的原因或备注"), note));
+    field(timed ? t("Reason or note", "原因或备注") : t("Set reason or note", "本组的原因或备注"), note));
   function read() {
     const variantChanged = exercise.value !== (before.exercise ?? plan.name);
     const statusChanged = status.value !== startStatus;
     const noteChanged = note.value !== (before.reason ?? "");
+    const venueChanged = venue && venue.value !== (before.venue ?? "");
+    const validValue = valid?.value ? valid.value === "yes" : null;
+    const validChanged = valid && validValue !== (before.valid ?? null);
     const measured = [...measures.values()].some(item => item.changed()) || load?.changed()
       || sides.some(side => side.load.changed() || side.reps.changed());
-    if (!variantChanged && !statusChanged && !noteChanged && !measured) return result;
+    if (!variantChanged && !statusChanged && !noteChanged && !measured && !venueChanged && !validChanged) return result;
     if (status.value === "not-recorded") return undefined;
     const pick = chosen();
     const identity = {ordinal, plannedSetId: slot?.id ?? before.plannedSetId};
@@ -207,6 +234,8 @@ function setEditor(session, plan, row) {
     if (reason) updated.reason = reason;
     else delete updated.reason;
     for (const [key, measure] of measures) if (measure.changed()) updated[key] = measure.value();
+    if (venueChanged) updated.venue = venue.value.trim() || null;
+    if (validChanged) updated.valid = validValue;
     const targetUnit = plan.target?.unit ?? "kg";
     const targetValue = plan.target?.value;
     if (load && (load.changed() || variantChanged)) {
@@ -221,7 +250,8 @@ function setEditor(session, plan, row) {
     }
     const loadDiffers = value => value?.value != null && targetValue != null
       && (value.value !== targetValue || value.unit !== targetUnit);
-    if (updated.exercise !== plan.name || loadDiffers(updated.load) || sides.some(side => loadDiffers(updated.sides?.[side.side]?.load))
+    if ((timed && blockResultDiffers(plan, updated)) || updated.exercise !== plan.name || loadDiffers(updated.load) ||
+      sides.some(side => loadDiffers(updated.sides?.[side.side]?.load))
       || (targetValue != null && ((updated.assistanceKg != null && updated.assistanceKg !== targetValue)
         || (updated.heightCm != null && updated.heightCm !== targetValue)))) updated.status = "modified";
     if (updated.reps != null && updated.qualifyingReps > updated.reps) updated.qualifyingReps = null;

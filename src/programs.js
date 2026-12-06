@@ -127,7 +127,7 @@ function builtInCatalog() {
   return rows.flatMap(([day, specs]) => specs.flatMap(([id, name, equipment, sets, reps, rest, extra = {}]) => {
     const {variableId, alternatives = [], ...details} = extra;
     return [{name, equipment, variableId: variableId === undefined ? id : variableId}, ...alternatives].map(variant => ({
-      ...details, ...variant, id: variant.variableId ?? id, days: [day], sets,
+      ...details, ...variant, id: variant.variableId ?? id, days: [day], category: day, sets,
       repsMin: reps?.[0] ?? null, repsMax: reps?.at(-1) ?? null,
       restMinS: rest[0], restMaxS: rest.at(-1), weighted: knownLoads[variant.variableId]?.[0] === "kg",
       load: knownLoads[variant.variableId] ?? null,
@@ -170,17 +170,94 @@ const gymExercises = [
   ["hip-abduction", "Hip abduction machine", "Hip abduction machine", MACHINE_WEIGHT, "Sit upright and press your knees outward against the pads before returning slowly.", "Legs"],
   ["hanging-knee", "Hanging knee raise", "Pull-up bar", null, "Hang still and draw your knees toward your chest before lowering them without swinging.", "Pull"],
   ["crunch", "Crunch", "Floor", null, "Lie with your knees bent and curl your shoulders a small distance off the floor before lowering.", "Legs"],
+  ["incline-push-up", "Bench incline push-up", "Bench", null, "Place your hands on a stable bench, keep your body straight and lower your chest toward the edge before pressing away.", "Push"],
+  ["knee-push-up", "Knee push-up", "Floor", null, "Keep a straight line from your head to your knees, lower your chest and press back up.", "Push"],
+  ["decline-push-up", "Decline push-up", "Bench", null, "Rest your feet on a stable bench, keep your body straight and lower your chest before pressing up.", "Push"],
+  ["incline-barbell", "Incline barbell bench press", "Barbell", TOTAL_WEIGHT, "Lie on an incline bench, lower the bar toward your upper chest and press it back up.", "Push"],
+  ["close-grip-bench", "Close-grip bench press", "Barbell", TOTAL_WEIGHT, "Grip near shoulder width, lower the bar toward your chest with elbows close and press it back up.", "Push"],
+  ["db-floor-press", "Dumbbell floor press", "Dumbbells", FREE_WEIGHT, "Lie on the floor, lower the dumbbells until your upper arms touch down lightly and press back up.", "Push"],
+  ["arnold-press", "Arnold press", "Dumbbells", FREE_WEIGHT, "Begin with palms facing you, rotate them forward as you press overhead and reverse the motion to lower.", "Push"],
+  ["single-cable-lateral", "Single-arm cable lateral raise", "Cable machine", CABLE_WEIGHT, "With a softly bent elbow, raise the handle out to shoulder height and lower slowly. Repeat on the other side.", "Push", {kind: "sided", sideUnit: "arm"}],
+  ["lying-triceps", "Lying triceps extension", "EZ bar", TOTAL_WEIGHT, "Lie on a bench, bend your elbows to lower the bar near your forehead and straighten your arms.", "Push"],
+  ["neutral-pull-up", "Neutral-grip pull-up", "Pull-up bar", null, "Use handles with your palms facing each other, pull your chin above your hands and lower under control.", "Pull"],
+  ["band-assisted", "Band-assisted pull-up", "Resistance band", null, "With a securely looped resistance band supporting one knee, pull your chin above the bar and lower under control.", "Pull"],
+  ["inverted-row", "Inverted row", "Rack bar", null, "Hang beneath a securely fixed bar, keep your body straight and pull your chest toward the bar.", "Pull"],
+  ["band-pull-apart", "Band pull-apart", "Resistance band", null, "Hold the band at chest height, pull your hands apart with nearly straight arms and return slowly.", "Pull"],
+  ["straight-arm-pulldown", "Straight-arm pulldown", "Cable machine", CABLE_WEIGHT, "With elbows slightly bent, sweep the handle from in front of you to your thighs and let it rise slowly.", "Pull"],
+  ["single-cable-row", "Single-arm cable row", "Cable machine", CABLE_WEIGHT, "Draw the handle toward your lower ribs without twisting, then reach forward. Repeat on the other side.", "Pull", {kind: "sided", sideUnit: "arm"}],
+  ["t-bar-row", "T-bar row", "T-bar row machine", MACHINE_WEIGHT, "Brace your chest or torso as the machine allows, draw the handles toward your ribs and lower slowly.", "Pull"],
+  ["cable-rear-delt", "Cable reverse fly", "Cable machine", CABLE_WEIGHT, "Pull the crossed cable handles out to your sides with slightly bent elbows, then return slowly.", "Pull"],
+  ["ez-curl", "EZ-bar curl", "EZ bar", TOTAL_WEIGHT, "Keep your elbows near your sides, curl the bar toward your chest and lower it slowly.", "Pull"],
+  ["concentration-curl", "Concentration curl", "Dumbbell", SINGLE_WEIGHT, "Sit and brace your upper arm against the inside of your thigh. Curl the dumbbell, lower it and switch sides.", "Pull", {kind: "sided", sideUnit: "arm"}],
+  ["bodyweight-squat", "Bodyweight squat", "Floor", null, "Bend your hips and knees to squat with your feet planted, then stand tall.", "Legs"],
+  ["sit-to-stand", "Sit to stand", "Bench", null, "Sit on a stable bench, plant your feet and press through them to stand. Sit down under control.", "Legs"],
+  ["sumo-deadlift", "Sumo deadlift", "Barbell", TOTAL_WEIGHT, "Take a wide stance, grip the bar inside your knees and straighten your hips and knees to stand.", "Legs"],
+  ["trap-bar-deadlift", "Trap-bar deadlift", "Trap bar", TOTAL_WEIGHT, "Stand inside the bar, take both handles and stand by straightening your hips and knees together.", "Legs"],
+  ["single-leg-rdl", "Single-leg Romanian deadlift", "Dumbbell", SINGLE_WEIGHT, "Balance on one leg, reach the other leg back as you fold at the hips and stand tall again. Switch sides.", "Legs", {kind: "sided", sideUnit: "leg"}],
+  ["prone-leg-curl", "Lying leg curl", "Lying leg curl machine", MACHINE_WEIGHT, "Lie face down, line your knees up with the pivot and curl your heels toward you before lowering.", "Legs"],
+  ["seated-leg-curl", "Seated leg curl", "Seated leg curl machine", MACHINE_WEIGHT, "Sit with your knees aligned to the pivot, curl your legs down and let the pad return slowly.", "Legs"],
+  ["hip-thrust-machine", "Machine hip thrust", "Hip thrust machine", MACHINE_WEIGHT, "Set the pad across your hips, press through your feet to lift your hips and lower under control.", "Legs"],
+  ["cable-kickback", "Cable glute kickback", "Cable machine", CABLE_WEIGHT, "Move one ankle back against the cable without arching your lower back, then return. Switch legs.", "Legs", {kind: "sided", sideUnit: "leg"}],
+  ["bodyweight-calf", "Standing bodyweight calf raise", "Floor", null, "Press through the balls of your feet to raise your heels, then lower slowly.", "Legs"],
+  ["db-calf", "Dumbbell calf raise", "Dumbbells", FREE_WEIGHT, "Hold dumbbells by your sides, raise your heels and lower them under control.", "Legs"],
+  ["front-plank", "Front plank", "Floor", ["s", null], "Support yourself on your forearms and toes, and hold your body in a straight line.", "Legs", {kind: "hold", repsMin: null, repsMax: null}],
+  ["ab-wheel", "Ab wheel rollout", "Ab wheel", null, "From your knees, roll the wheel forward while keeping your lower back steady, then pull it back.", "Legs"],
+  ["cable-crunch", "Cable crunch", "Cable machine", CABLE_WEIGHT, "Kneel with the rope near your head, curl your rib cage toward your pelvis and return slowly.", "Legs"],
 ];
 
-const CATALOG = [...builtInCatalog(), ...gymExercises.map(([id, name, equipment, load, instruction, day]) => ({
-  id, name, equipment, load, instruction, days: [day], weighted: Boolean(load),
-  sets: 3, repsMin: 8, repsMax: 12, restMinS: 90, restMaxS: 90,
-}))];
+const treadmillMetrics = ["distanceM", "elapsedS", "speedKmh", "inclinePct"];
+const movementMetrics = ["distanceM", "elapsedS", "speedKmh"];
+const intervalRecovery = {restMinS: 120, restMaxS: 120};
+const cardioExercises = [
+  ["treadmill-warm-up", "Treadmill warm-up", "Treadmill", treadmillMetrics, "Start at an easy pace and gradually build up before the main workout.", {durationS: 300}],
+  ["treadmill-400m", "Treadmill 400 m interval", "Treadmill", treadmillMetrics, "Run the 400 m at your chosen pace and record what you completed.", {distanceM: 400, inclinePct: 1}],
+  ["treadmill-3x400m", "Treadmill 3 × 400 m", "Treadmill", treadmillMetrics, "Run three 400 m intervals and walk during the recovery between them.", {sets: 3, distanceM: 400, inclinePct: 1, ...intervalRecovery}],
+  ["treadmill-4x400m", "Treadmill 4 × 400 m", "Treadmill", treadmillMetrics, "Run four 400 m intervals and walk during the recovery between them.", {sets: 4, distanceM: 400, inclinePct: 1, ...intervalRecovery}],
+  ["track-3x400m", "Track 3 × 400 m", "Track", movementMetrics, "Run three 400 m intervals on a measured track and walk during the recovery between them.", {sets: 3, distanceM: 400, ...intervalRecovery}],
+  ["track-4x400m", "Track 4 × 400 m", "Track", movementMetrics, "Run four 400 m intervals on a measured track and walk during the recovery between them.", {sets: 4, distanceM: 400, ...intervalRecovery}],
+  ["1000m-run", "1000 m run", "Treadmill or track", movementMetrics, "Run 1000 m at your chosen pace and record your actual distance and time.", {distanceM: 1000}],
+  ["treadmill-easy-20", "Easy treadmill run (20 min)", "Treadmill", treadmillMetrics, "Run at an easy pace for 20 minutes and record the time you actually ran.", {durationS: 1200}],
+  ["outdoor-easy-20", "Easy outdoor run (20 min)", "Outdoors", movementMetrics, "Run outdoors at an easy pace for 20 minutes and record your actual time.", {durationS: 1200}],
+  ["treadmill-walk", "Treadmill walk", "Treadmill", treadmillMetrics, "Walk at your chosen pace and record time, distance, speed or incline if available."],
+  ["treadmill-cool-down", "Treadmill cool-down walk", "Treadmill", treadmillMetrics, "Slow to a comfortable walk and record the time you actually spent walking."],
+  ["treadmill-run", "Treadmill run", "Treadmill", treadmillMetrics, "Run at your chosen pace and record time, distance, speed or incline if available."],
+  ["track-run", "Track run", "Track", movementMetrics, "Run on a measured track and record your distance and time."],
+  ["outdoor-run", "Outdoor run", "Outdoors", movementMetrics, "Run outdoors and record the distance and elapsed time you measured."],
+  ["stationary-bike", "Stationary cycling", "Stationary bike", movementMetrics, "Pedal at your chosen effort and record the elapsed time or the distance shown by the bike."],
+  ["outdoor-cycling", "Outdoor cycling", "Bicycle", movementMetrics, "Ride outdoors and record the elapsed time or distance you measured."],
+  ["elliptical", "Elliptical", "Elliptical trainer", movementMetrics, "Keep your feet on the pedals and record the elapsed time or distance shown by the machine."],
+  ["indoor-rowing", "Indoor rowing", "Rowing machine", movementMetrics, "Drive with your legs before drawing the handle toward your body. Record the time or distance shown."],
+  ["stair-climb", "Stair climber", "Stair machine", ["elapsedS"], "Climb at a pace you can maintain and record the elapsed time."],
+];
+
+const fitnessExercises = [
+  ["fitness-1000m", "1000 m test", "Treadmill or track", "run-1000m", ["distanceM", "elapsedS", "inclinePct"], "Time exactly 1000 m on a track or on a treadmill at 1% incline.", {distanceM: 1000}],
+  ["fitness-50m", "50 m sprint", "Track", "sprint-50m", ["distanceM", "elapsedS"], "Time two attempts over exactly 50 m on a track.", {sets: 2, distanceM: 50}],
+  ["fitness-long-jump", "Standing long jump", "Open floor or track", "long-jump", ["distanceCm"], "Jump from a standing start and measure to the nearest landing mark. Record three attempts.", {sets: 3}],
+  ["fitness-pull-ups", "Strict pull-up test", "Pull-up bar", "pull-ups", ["strictReps"], "Count repetitions that start with straight arms, bring your chin above the bar and return to straight arms without kicking."],
+];
+
+const effortDefaults = {sets: 1, repsMin: null, repsMax: null, restMinS: 0, restMaxS: 0, weighted: false, load: null};
+const CATALOG = [
+  ...builtInCatalog(),
+  ...gymExercises.map(([id, name, equipment, load, instruction, day, details]) => ({
+    id, name, equipment, load, instruction, days: [day], category: day, weighted: load?.[0] === "kg",
+    sets: 3, repsMin: 8, repsMax: 12, restMinS: 90, restMaxS: 90, ...details,
+  })),
+  ...cardioExercises.map(([id, name, equipment, metrics, instruction, target]) => ({
+    ...effortDefaults, id, name, equipment, metrics, instruction, kind: "cardio", category: "Cardio", days: PROGRAM_DAYS, ...target,
+  })),
+  ...fitnessExercises.map(([id, name, equipment, testKind, metrics, instruction, target]) => ({
+    ...effortDefaults, id, name, equipment, testKind, metrics, instruction, kind: "fitness-test", category: "Fitness test", days: PROGRAM_DAYS, ...target,
+  })),
+];
+
+const catalogueText = value => value.toLowerCase().replaceAll("×", "x").replace(/[\s-]+/g, "");
 
 export function exerciseCatalog(state, search = "") {
-  const query = search.trim().toLowerCase();
+  const query = catalogueText(search);
   return structuredClone([...CATALOG, ...(state.customExercises ?? [])].filter(exercise => !query
-    || [exercise.name, exercise.equipment, ...exercise.days].some(term => term.toLowerCase().includes(query))));
+    || [exercise.name, exercise.equipment, exercise.category ?? "", ...exercise.days].some(term => catalogueText(term).includes(query))));
 }
 
 function nextId(prefix, rows) {

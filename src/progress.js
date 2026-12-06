@@ -20,6 +20,19 @@ function metricsFor(exercise, sets) {
     }
   } else if (exercise.kind === "hold") {
     measures.push({ label: "Longest hold", unit: "s", values: sets.map(set => set.holdS) });
+  } else if (exercise.kind === "cardio" || exercise.kind === "fitness-test") {
+    const applicable = [
+      ["elapsedS", "Fastest recorded effort", "s", true],
+      ["distanceM", "Longest recorded distance", "m"],
+      ["distanceCm", "Longest recorded distance", "cm"],
+      ["speedKmh", "Highest recorded speed", "km/h"],
+      ["strictReps", "Most strict reps", "reps"]
+    ];
+    for (const [key, label, unit, least] of applicable) {
+      if (exercise.metrics.includes(key) && sets.some(set => measured(set[key]))) {
+        measures.push({ label, unit, least, values: sets.map(set => set[key]) });
+      }
+    }
   } else {
     repGroups.push({ label: "Total reps", reps: sets.map(set => set.reps) });
     if (exercise.kind === "assisted" && sets.every(set => set.assistanceKg != null)) {
@@ -105,9 +118,9 @@ function consistencySummary(sessions, anchor, today) {
     daysInWeek.set(week, (daysInWeek.get(week) ?? 0) + 1);
   }
   const thisWeek = daysInWeek.get(currentWeek) ?? 0;
-  let week = thisWeek >= 3 ? currentWeek : currentWeek - 1;
+  let week = thisWeek > 0 ? currentWeek : currentWeek - 1;
   let streak = 0;
-  while (week >= 0 && (daysInWeek.get(week) ?? 0) >= 3) {
+  while (week >= 0 && (daysInWeek.get(week) ?? 0) > 0) {
     streak += 1;
     week -= 1;
   }
@@ -266,9 +279,10 @@ export function renderProgress(state) {
     h("section", { className: "card" }, h("h2", {}, t("Consistency", "训练规律")),
       h("ul", {}, [
         t(`${consistency.thisWeek} training days this week`, `本周已训练 ${consistency.thisWeek} 天`),
-        t(`${consistency.streak} consecutive plan weeks with at least 3 training days`, `已连续 ${consistency.streak} 周每周训练至少 3 天`),
+        t(`${consistency.streak} consecutive weeks with training`, `已连续训练 ${consistency.streak} 周`),
         t(`${consistency.last28Days} training days in the last 28 days`, `过去 28 天共训练 ${consistency.last28Days} 天`),
         t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
-    exerciseSection(exercises), runSection(runs), testsSection(tests, state.settings.selectedScoreStandard));
+    exerciseSection(exercises), runs.length ? runSection(runs) : null,
+    testsSection(tests, state.settings.selectedScoreStandard));
 }

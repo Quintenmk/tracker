@@ -2,6 +2,7 @@ import {
   DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
   listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
 } from "./programs.js";
+import { namedWorkoutSnapshot, workoutById } from "./workouts.js";
 
 const PLAN_VERSION = "2026-12-04";
 const WORKOUTS = PROGRAM_DAYS;
@@ -71,7 +72,7 @@ export function createState() {
     },
     draft: null, pausedDrafts: [], sessions: [], painReports: [], weekDecisions: [], suggestionStates: {},
     variableHistory: [], baselineTests: [], independentTests: [], anchorDate: null, nextSessionNumber: 1,
-    programs: [], customExercises: [],
+    programs: [], customExercises: [], workouts: [],
   };
 }
 
@@ -185,13 +186,11 @@ export function startSession(state, day, now = new Date()) {
   const program = selectedProgram(state);
   if (!isProgramDayConfigured(program, day)) throw new RangeError("Set up this workout day before starting it.");
   const settings = getProgramSettings(state, program.id);
-  const trainingDate = localDate(now);
   evaluateClosedWeeks(state, now);
   const enabled = program.days[day].run;
   const {testDue} = trainingSchedule(state, now, program.id);
   const test = enabled && testDue;
   const custom = program.id !== DEFAULT_PROGRAM_ID;
-  const number = state.nextSessionNumber++;
   const snapshot = structuredClone({
     pullUpPhase: settings.pullUpPhase,
     variables: settings.variables,
@@ -203,15 +202,28 @@ export function startSession(state, day, now = new Date()) {
       runEnabled: Object.values(program.days).some(item => item.run),
     }} : {}),
   });
+  return openDraft(state, day, snapshot, custom ? `program-v${program.version}` : PLAN_VERSION, now);
+}
+
+export function startNamedSession(state, workoutId, now = new Date()) {
+  if (state.draft) return state.draft;
+  const workout = workoutById(state, workoutId);
+  if (!workout || workout.archived || !workout.items.length) {
+    throw new RangeError("Add at least one exercise or activity to start this workout.");
+  }
+  return openDraft(state, "Workout", namedWorkoutSnapshot(state, workout), `workout-v${workout.version}`, now);
+}
+
+function openDraft(state, day, snapshot, planVersion, now) {
+  const number = state.nextSessionNumber++;
   state.draft = {
-    id: `session-${number}`, number, day, trainingDate, startedAt: now.toISOString(),
+    id: `session-${number}`, number, day, trainingDate: localDate(now), startedAt: now.toISOString(),
     transferId: crypto.randomUUID(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    planVersion: custom ? `program-v${program.version}` : PLAN_VERSION,
-    status: "draft", revision: 1, editHistory: [], snapshot,
+    planVersion, status: "draft", revision: 1, editHistory: [], snapshot,
     inputs: {}, cursor: null,
     actual: {
-      run: {status: enabled ? "missing" : "not-recorded", segments: []},
+      run: {status: snapshot.run.mode === "none" ? "not-recorded" : "missing", segments: []},
       exercises: snapshot.exercises.map((exercise) => ({exerciseId: exercise.id, sets: []})),
       pain: {reported: null}, notes: null, tests: [], effort: null, bodyweightKg: null,
     },
@@ -479,7 +491,12 @@ function measuredTest(row, date) {
 
 function testResults(session) {
   const run = session.actual.run.segments?.find((row) => row.plannedSegmentId === "test-1000m");
-  const rows = [...session.actual.tests, ...(run ? [{...run, kind: "run-1000m"}] : [])];
+  const ordered = session.snapshot.exercises.filter(plan => plan.kind === "fitness-test").flatMap(plan =>
+    (session.actual.exercises.find(entry => entry.exerciseId === plan.id)?.sets ?? []).map(set => ({
+      ...set, kind: plan.testKind, strictReps: set.strictReps ?? set.reps,
+      valid: plan.testKind === "sprint-50m" && set.distanceM !== 50 ? false : set.valid,
+    })));
+  const rows = [...session.actual.tests, ...ordered, ...(run ? [{...run, kind: "run-1000m"}] : [])];
   const valid = rows.map((row) => measuredTest(row, session.trainingDate)).filter(Boolean);
   return Object.keys(TESTS).flatMap((kind) => {
     const attempts = valid.filter((row) => row.kind === kind);
@@ -658,7 +675,9 @@ function previousSessionView(session) {
       const {sets, entry} = setRows(session, plan.id);
       const extra = entry?.sets.filter((set) => !plan.sets.some(({id}) => id === set.plannedSetId)) ?? [];
       return {
-        name: plan.name, kind: plan.kind, variableId: plan.variableId, target: plan.target, formConfirmation: entry?.formConfirmation,
+        name: plan.name, kind: plan.kind, variableId: plan.variableId, target: plan.target,
+        ...(plan.testKind ? {testKind: plan.testKind} : {}), ...(plan.metrics ? {metrics: plan.metrics} : {}),
+        formConfirmation: entry?.formConfirmation,
         landingConfirmation: entry?.landingConfirmation,
         sets: [...sets.map((set, i) => set ?? {ordinal: i + 1, status: "not-recorded"}), ...extra],
       };
@@ -800,13 +819,15 @@ export function reconsiderSession(state, session, before, now = new Date()) {
     && compareSessions(entry, session) < 0).sort(compareSessions);
   const painChanged = JSON.stringify(before.actual.pain) !== JSON.stringify(session.actual.pain);
   const testsChanged = JSON.stringify(before.actual.tests) !== JSON.stringify(session.actual.tests)
-    || JSON.stringify(before.actual.run) !== JSON.stringify(session.actual.run);
+    || JSON.stringify(before.actual.run) !== JSON.stringify(session.actual.run)
+    || (session.snapshot.workout && JSON.stringify(before.actual.exercises) !== JSON.stringify(session.actual.exercises));
   if (painChanged) {
     recordPain(state, session);
     session.close.context.openPainReports = structuredClone(state.painReports.filter(({settledDate, sourceDate}) =>
       !settledDate && sourceDate <= session.trainingDate));
   }
   if (testsChanged) session.close.context.latestTests = structuredClone(latestTestResults(state, session));
+  if (session.snapshot.workout) return;
   const {recommendations, blockedRules} = sessionDecisions(session, prior, state.painReports);
   const sameChange = (a, b) => a.variableId === b.variableId && a.from === b.from && a.to === b.to;
   session.close.recommendations = recommendations.map((entry) => {
@@ -827,6 +848,7 @@ export function reconsiderSession(state, session, before, now = new Date()) {
 }
 
 export function buildSessionClose(state, session) {
+  if (session.snapshot.workout) return closeNamedWorkout(state, session);
   const programId = sessionProgram(session);
   const settings = getProgramSettings(state, programId);
   const prior = state.sessions.filter((entry) => sessionProgram(entry) === programId
@@ -863,6 +885,20 @@ export function buildSessionClose(state, session) {
   });
 }
 
+function closeNamedWorkout(state, session) {
+  const previous = state.sessions.filter(entry => entry.snapshot.workout?.id === session.snapshot.workout.id
+    && compareSessions(entry, session) < 0).sort(compareSessions).at(-1);
+  recordPain(state, session);
+  return structuredClone({
+    variables: session.snapshot.variables, recommendations: [], blockedRules: [], earlierSuggestions: [], displayedVariableIds: [],
+    previousSession: previousSessionView(previous),
+    context: {
+      latestTests: latestTestResults(state, session), selectedScoreStandard: state.settings.selectedScoreStandard,
+      openPainReports: state.painReports.filter(report => !report.settledDate),
+    },
+  });
+}
+
 export function finishSession(state, now = new Date()) {
   const session = state.draft;
   if (!session) return null;
@@ -872,6 +908,6 @@ export function finishSession(state, now = new Date()) {
   state.sessions.push(session);
   state.sessions.sort(compareSessions);
   state.draft = null;
-  evaluateClosedWeeks(state, now);
+  if (!session.snapshot.workout) evaluateClosedWeeks(state, now);
   return session;
 }

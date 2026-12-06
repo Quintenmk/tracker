@@ -89,20 +89,21 @@ function contextLines(session, language) {
   const context = close?.context ?? {};
   const week = context.weekInCycle ?? close?.weeklyRun?.week ?? 1;
   const continuous = Number.isInteger(context.weekNumber) && context.weekNumber > 0;
-  const previous = context.previousClosedWeekRunDecision;
+  const named = Boolean(session.snapshot.workout);
+  const previous = named ? null : context.previousClosedWeekRunDecision;
   const latestTests = context.latestTests ?? [];
   const lines = [
-    program ? `${t("Program", "训练计划", language)} — ${program.name}` : continuous
+    !named && (program ? `${t("Program", "训练计划", language)} — ${program.name}` : continuous
       ? t("Program — Push/Pull/Legs, three sessions suggested each week. Regular sessions start with 4 × 400 m at run speed, 1% incline.",
         "训练计划 — 推／拉／腿，建议每周训练三次。平常先以计划跑速完成 4 × 400 米，坡度 1%。", language)
       : t("Program — 3 days/week (Push/Pull/Legs), each starting with 4 × 400 m at run speed, 1% incline.",
-        "训练计划 — 每周三天（推／拉／腿）。每次先以计划跑速完成 4 × 400 米，坡度 1%。", language),
-    parts(continuous ? t(`Training week ${context.weekNumber}`, `第 ${context.weekNumber} 个训练周`, language) :
+        "训练计划 — 每周三天（推／拉／腿）。每次先以计划跑速完成 4 × 400 米，坡度 1%。", language)),
+    !named && parts(continuous ? t(`Training week ${context.weekNumber}`, `第 ${context.weekNumber} 个训练周`, language) :
       t(`Week ${week} of the 4-week cycle`, `四周周期的第 ${week} 周`, language),
       context.testWeek ? t("Test week", "测试周", language) : t("Regular week", "常规周", language)),
-    ...(latestTests.length
+    ...(!named ? (latestTests.length
       ? latestTests.map(test => `${t("Latest test", "最近一次测试", language)} — ${testText(test, context.selectedScoreStandard, language)}`)
-      : [t("Latest tests — No tests recorded yet", "最近测试 — 暂无测试记录", language)]),
+      : [t("Latest tests — No tests recorded yet", "最近测试 — 暂无测试记录", language)]) : []),
     `${t("Session effort", "本次训练强度", language)} — ${actual.effort == null ? t(missing, "未记录", language) : `${actual.effort}/10`}`,
     `${t("Bodyweight", "体重", language)} — ${measure(actual.bodyweightKg, "kg", undefined, language)}`
   ];
@@ -124,7 +125,7 @@ function contextLines(session, language) {
       `第 ${previous.week} 周跑速判定 — ${previous.status === "blocked" ? "未达到提速条件" : "达到提速条件"}（${previous.evaluatedAt.slice(0, 10)}）。`, language);
     lines.push([decision, tally, evidence].filter(Boolean).join(" "));
   }
-  return list(lines);
+  return list(lines.filter(Boolean));
 }
 
 function describeNumbers(numbers, language) {
@@ -293,11 +294,86 @@ function runLines(plan, result = {}, language) {
   return blocks;
 }
 
+const measuredFields = {
+  distanceM: { unit: "m", label: ["Actual distance (m)", "实际距离（米）"], missing: ["distance not recorded", "距离未记录"] },
+  elapsedS: { unit: "s", label: ["Actual time (s)", "实际用时（秒）"], missing: ["time not recorded", "用时未记录"] },
+  speedKmh: { unit: "km/h", label: ["Actual speed (km/h)", "实际速度（公里/小时）"], missing: ["speed not recorded", "速度未记录"] },
+  inclinePct: { unit: "%", label: ["Actual incline (%)", "实际坡度（%）"], missing: ["incline not recorded", "坡度未记录"] },
+  distanceCm: { unit: "cm", label: ["Actual distance (cm)", "实际距离（厘米）"], missing: ["distance not recorded", "距离未记录"] },
+  strictReps: { unit: "reps", label: ["Strict reps", "严格动作次数"], missing: ["reps not recorded", "次数未记录"], whole: true },
+  reps: { unit: "reps", label: ["Actual reps", "实际次数"], missing: ["reps not recorded", "次数未记录"], whole: true }
+};
+
+export function isMeasuredBlock(plan) {
+  return plan.kind === "cardio" || plan.kind === "fitness-test";
+}
+
+export function blockFields(plan, recorded) {
+  const keys = new Set(plan.metrics ?? []);
+  if (recorded) {
+    for (const key of Object.keys(measuredFields)) if (recorded[key] != null) keys.add(key);
+  }
+  return [...keys].filter(key => Object.hasOwn(measuredFields, key)).map(key => ({ key, ...measuredFields[key] }));
+}
+
+export function completeMeasuredResult(plan, result) {
+  const keys = blockFields(plan, result).map(({key}) => key);
+  const main = keys.filter(key => key !== "speedKmh" && key !== "inclinePct");
+  const recorded = key => Number.isFinite(result[key]);
+  if (plan.kind === "fitness-test") return main.length > 0 && main.every(recorded);
+  return (main.length ? main : keys).some(recorded)
+    && (plan.distanceM == null || recorded("distanceM"))
+    && (plan.durationS == null || recorded("elapsedS"));
+}
+
+export function blockResultDiffers(plan, actual) {
+  return [
+    [actual.distanceM, plan.distanceM], [actual.elapsedS, plan.durationS], [actual.inclinePct, plan.inclinePct]
+  ].some(([measured, target]) => (measured != null && target != null && measured !== target));
+}
+
+export function testVenueChoices(plan, current, language = activeLanguage()) {
+  const choices = {
+    "run-1000m": [["track", "Track"], ["treadmill", "Treadmill"]],
+    "sprint-50m": [["track", "Track"]]
+  }[plan.testKind];
+  if (!choices) return null;
+  const options = [["", t("Not recorded", "未记录", language)],
+    ...choices.map(([value, name]) => [value, term(name, language)])];
+  if (current && !options.some(([value]) => value === current)) options.push([current, current]);
+  return options;
+}
+
+export function effortName(plan, ordinal, language = activeLanguage(), total) {
+  const [english, chinese] = plan.kind === "cardio" ? ["Interval", "段"] :
+    plan.kind === "fitness-test" ? ["Attempt", "次尝试"] : ["Set", "组"];
+  return total == null ? t(`${english} ${ordinal}`, `第 ${ordinal} ${chinese}`, language) :
+    t(`${english} ${ordinal} of ${total}`, `第 ${ordinal} ${chinese}，共 ${total} ${chinese}`, language);
+}
+
+export function exerciseName(plan, language = activeLanguage()) {
+  return plan.catalogId?.startsWith("custom-") ? plan.name : term(plan.name, language);
+}
+
+function measuredTarget(plan, rest, language) {
+  const { setCount, distanceM, durationS, inclinePct } = plan;
+  const count = plan.kind === "cardio"
+    ? t(`${setCount} interval${setCount === 1 ? "" : "s"}`, `${setCount} 段`, language)
+    : t(`${setCount} attempt${setCount === 1 ? "" : "s"}`, `${setCount} 次尝试`, language);
+  return parts(count,
+    distanceM != null && measure(distanceM, "m", undefined, language),
+    durationS != null && t(`${measure(durationS, "s", undefined, "en")} target time`,
+      `目标用时 ${measure(durationS, "s", undefined, language)}`, language),
+    inclinePct != null && inclineText(plan, language),
+    rest);
+}
+
 export function targetText(exercise, language = activeLanguage(), { includeRest = true } = {}) {
   const { kind, reps, restS, target, setCount } = exercise;
   const load = loadText(target, t("not set", "未设置", language), language);
   const restTime = includeRest && restS && durationRange(restS, language);
   const rest = restTime ? t(`${restTime} rest`, `休息 ${restTime}`, language) : null;
+  if (isMeasuredBlock(exercise)) return measuredTarget(exercise, rest, language);
   if (kind === "hold") return parts(t(`${setCount} × 1 hold at ${load}`, `${setCount} 组，每组保持 ${load}`, language), rest);
   const count = reps ? measure(countRange(reps), "reps", undefined, language) : t("max strict reps", "严格动作尽可能多次", language);
   const side = exercise.sideUnit ? t(` per ${exercise.sideUnit}`, exercise.sideUnit === "arm" ? "／每臂" : "／每腿", language) : "";
@@ -319,7 +395,40 @@ function sideResult(label, side, hasLoad, language) {
   return `${direction} ${load}${reps}`;
 }
 
+export function recordedSamples(actual, plannedSetId, history) {
+  return (actual.biometricSamples ?? []).filter(sample => (sample.plannedSetId ?? null) === (plannedSetId ?? null)
+    && (history || (plannedSetId != null && sample.period === "effort")));
+}
+
+function sampleText(sample, language) {
+  const name = sample.kind === "heart-rate" ? t("Heart rate", "心率", language) : t("Active energy", "活动能量", language);
+  const source = sample.source === "apple-health" ? t("Apple Health", "Apple 健康", language)
+    : sample.source === "health-connect" ? t("Health Connect", "Health Connect", language) : sample.source;
+  const period = sample.period === "rest" ? t("during rest", "休息期间", language) :
+    sample.period === "effort" ? t("during effort", "训练期间", language) : null;
+  return parts(`${name} ${sample.value} ${t(sample.unit, sample.unit === "bpm" ? "次/分钟" : "千卡", language)}`,
+    source, sample.at, period);
+}
+
+function observedWindow(window, isRest, language) {
+  if (!window) return null;
+  const name = isRest ? t("Recorded rest window", "已记录休息时段", language)
+    : t("Recorded effort window", "已记录训练时段", language);
+  const source = window.source === "manual" ? t("manual entry", "手动录入", language) :
+    window.source === "device-timer" ? t("device timer", "设备计时", language) : window.source;
+  return parts(`${name} ${window.startAt} → ${window.endAt}`, source);
+}
+
 function setMetrics(result, plan, entry, language) {
+  if (isMeasuredBlock(plan)) {
+    const values = blockFields(plan, result).map(({ key, unit, missing }) => {
+      if (result[key] == null) return t(...missing, language);
+      return key === "inclinePct" ? inclineText(result, language) : measure(result[key], unit, undefined, language);
+    });
+    const validity = result.valid == null ? null : result.valid
+      ? t("Valid attempt", "有效尝试", language) : t("Invalid attempt", "无效尝试", language);
+    return parts(...values, term(result.venue, language), validity);
+  }
   const reps = measure(result.reps, "reps", t("reps not recorded", "次数未记录", language), language);
   const formText = value => value === true ? t("clean form", "动作标准", language) : value === false ?
     t("form break", "动作变形", language) : t("form not recorded", "动作质量未记录", language);
@@ -364,25 +473,29 @@ function setMetrics(result, plan, entry, language) {
   return parts(reps, t("bodyweight", "自重", language));
 }
 
-export function setLine(ordinal, result, plan, entry, history, language = activeLanguage()) {
+export function setLine(ordinal, result, plan, entry, history, language = activeLanguage(), samples = []) {
   const isMissing = !result?.status || ["not-recorded", "missing"].includes(result.status);
-  const title = parts(t(`Set ${ordinal}`, `第 ${ordinal} 组`, language),
+  const title = parts(effortName(plan, ordinal, language),
     isMissing ? t(missing, "未记录", language) : statusText(result.status, language));
-  if (isMissing) return title;
-  if (result.status === "skipped") return `${title}${result.reason ? ` — ${result.reason}` : ""}`;
+  const observed = parts(observedWindow(result?.timing, false, language),
+    history && observedWindow(result?.restWindow, true, language), ...samples.map(sample => sampleText(sample, language)));
+  if (isMissing || result.status === "skipped") {
+    const summary = parts(result?.reason, observed);
+    return summary ? `${title} — ${summary}` : title;
+  }
   const actualExercise = result.exercise && result.exercise !== plan.name ? `${term(plan.name, language)} → ${term(result.exercise, language)}` : null;
   const method = history && result.method === "done-as-planned" ? t("Done as planned", "按计划完成", language) : null;
   const rest = history && result.restS != null ? t(`Actual rest ${seconds(result.restS, language)}`,
     `实际休息 ${seconds(result.restS, language)}`, language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), result.reason, method, rest)}`;
+  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), result.reason, method, rest, observed)}`;
 }
 
-function exerciseBlocks(session, history, heading, language) {
+function exerciseBlocks(session, history, heading, language, selection = session.snapshot.exercises) {
   const builtInPull = session.day === "Pull" && !session.snapshot.program;
   const blocks = builtInPull ? [`${t("Pull-up phase", "引体向上阶段", language)} — ${session.snapshot.pullUpPhase ?? 1}`] : [];
-  for (const plan of session.snapshot.exercises) {
+  for (const plan of selection) {
     const entry = session.actual.exercises.find(item => item.exerciseId === plan.id) ?? {};
-    blocks.push(`${heading} ${term(plan.name, language)}`,
+    blocks.push(`${heading} ${exerciseName(plan, language)}`,
       `${t("Planned", "计划", language)} — ${targetText(plan, language, { includeRest: history })}`);
     if (history && plan.reps && plan.reps.min !== plan.reps.max) {
       const side = plan.sideUnit ? t(` per ${plan.sideUnit}`, plan.sideUnit === "arm" ? "／每臂" : "／每腿", language) : "";
@@ -396,8 +509,11 @@ function exerciseBlocks(session, history, heading, language) {
       ...(entry.sets ?? []).map(set => set.ordinal)
     ]);
     const sets = new Map((entry.sets ?? []).map(set => [set.ordinal, set]));
-    blocks.push(list([...ordinals].sort((a, b) => a - b).map(ordinal =>
-      setLine(ordinal, sets.get(ordinal), plan, entry, history, language))));
+    blocks.push(list([...ordinals].sort((a, b) => a - b).map(ordinal => {
+      const observed = sets.get(ordinal);
+      return setLine(ordinal, observed, plan, entry, history, language,
+        observed?.plannedSetId ? recordedSamples(session.actual, observed.plannedSetId, history) : []);
+    })));
   }
   return blocks;
 }
@@ -426,7 +542,7 @@ function nextWorkoutText(text, language, includeRest) {
 }
 
 function dayName(session, language) {
-  return session.snapshot.program ? session.day : term(session.day, language);
+  return session.snapshot.workout?.name ?? (session.snapshot.program ? session.day : term(session.day, language));
 }
 
 function variableBlocks(session, language, history) {
@@ -480,6 +596,8 @@ function variableBlocks(session, language, history) {
 
 function previousBlocks(session, language) {
   const previous = session.close?.previousSession;
+  const named = Boolean(session.snapshot.workout);
+  if (!previous && named) return [t("No previous session of this workout", "暂无同一训练的历史记录", language)];
   if (!previous) return [t(`No previous ${session.day} session`, `暂无上一次${dayName(session, language)}训练记录`, language)];
   const completed = (previous.intervals ?? []).filter(segment => segment.status === "completed");
   const first = completed[0];
@@ -495,25 +613,27 @@ function previousBlocks(session, language) {
   const sessionId = t(`Session #${previous.number}`, `第 ${previous.number} 次训练`, language);
   const revision = t(`Revision ${previous.revision}`, `修订版 ${previous.revision}`, language);
   const identity = parts(sessionId, previous.trainingDate, revision);
-  const lead = t(`${identity}. ${run} Pain — ${painText(previous.pain, language)}.`,
-    `${identity}。${run} 疼痛 — ${painText(previous.pain, language)}。`, language);
+  const lead = t(`${identity}. ${named ? "" : run + " "}Pain — ${painText(previous.pain, language)}.`,
+    `${identity}。${named ? "" : run + " "}疼痛 — ${painText(previous.pain, language)}。`, language);
   const exercises = (previous.exercises ?? []).map(exercise => {
     const target = exercise.target ?? (exercise.sets.some(set => set.load) ? {} : null);
     const sets = exercise.sets.map(set => {
-      const caption = t(`set ${set.ordinal}`, `第 ${set.ordinal} 组`, language);
+      const caption = isMeasuredBlock(exercise) ? effortName(exercise, set.ordinal, language)
+        : t(`set ${set.ordinal}`, `第 ${set.ordinal} 组`, language);
       if (set.status === "skipped") return `${caption} ${t("skipped", "已跳过", language)}`;
       if (set.status === "not-recorded") return `${caption} ${t("not recorded", "未记录", language)}`;
       const plan = {
         name: exercise.name,
         kind: exercise.kind ?? (set.holdS != null ? "hold" : set.sides ? "sided" : set.heightCm != null ? "jumps" : set.assistanceKg != null ? "assisted" : null),
+        metrics: exercise.metrics,
         target,
         variableId: exercise.variableId ?? (set.sides?.left?.load || set.sides?.right?.load ? "sided-load" : null)
       };
       return `${caption} ${setMetrics(set, plan, exercise, language)}`;
     });
-    return `${term(exercise.name, language)} — ${parts(...sets)}`;
+    return `${exerciseName(exercise, language)} — ${parts(...sets)}`;
   });
-  const intervalRows = !identical && previous.intervals?.length
+  const intervalRows = !named && !identical && previous.intervals?.length
     ? list(previous.intervals.map((segment, index) => segmentResultText({
       kind: "interval", ordinal: Number(segment.plannedSegmentId?.split("-").at(-1)) || index + 1
     }, segment, language))) : null;
@@ -529,13 +649,15 @@ function formatSession(session, history, language) {
   const { trainingDate, number, planVersion, actual } = session;
   const depth = history ? "###" : "##";
   const day = dayName(session, language);
-  const planLabel = `${t("Plan version", "计划版本", language)} — ${session.snapshot.program?.version ?? planVersion}`;
+  const workout = session.snapshot.workout;
+  const planLabel = `${t("Plan version", "计划版本", language)} — ${workout?.version ?? session.snapshot.program?.version ?? planVersion}`;
   const revision = t(`Revision ${session.revision}`, `修订版 ${session.revision}`, language);
   const identity = history
     ? [`# ${t("History", "训练历史", language)}\n## ${parts(day, trainingDate, t(`Session #${number}`, `第 ${number} 次训练`, language))}`,
       list([planLabel, parts(`${t("Status", "状态", language)} — ${statusText(session.status, language)}`, revision)])]
     : [t(header, "这是我的训练记录，请帮我回顾并给出建议。", language),
-      list([`${t("Date", "日期", language)} — ${trainingDate}`, `${t("Day", "训练日", language)} — ${day}`,
+      list([`${t("Date", "日期", language)} — ${trainingDate}`,
+        `${workout ? t("Workout", "训练", language) : t("Day", "训练日", language)} — ${day}`,
         t(`Session — #${number}`, `训练场次 — 第 ${number} 次`, language), planLabel])];
   const edits = session.editHistory ?? [];
   if (edits.length) {
@@ -543,19 +665,24 @@ function formatSession(session, history, language) {
     identity.push(parts(t("Edited after finishing", "训练结束后已修改", language), revision, latest.editedAt));
   }
   const tests = (actual.tests ?? []).map(test => `${t("Test", "测试", language)} — ${testText(test, session.close?.context?.selectedScoreStandard, language)}`);
+  const samples = recordedSamples(actual, null, history);
   const section = (english, chinese) => `${depth} ${t(english, chinese, language)}`;
   const markers = historyHeadings(language);
   const blocks = [
     ...identity,
     history ? markers.context : section("Context", "训练背景"), contextLines(session, language),
-    section("Run", "跑步"), ...runLines(session.snapshot.run, actual.run, language),
-    history ? markers.exercises : section("Exercises", "训练动作"), ...exerciseBlocks(session, history, `${depth}#`, language),
-    section("Tests, pain and notes", "测试、疼痛和备注"),
-    list([...(tests.length ? tests : [t("Tests — None recorded", "测试 — 未记录", language)]),
+    ...(!workout ? [section("Run", "跑步"), ...runLines(session.snapshot.run, actual.run, language)] : []),
+    history ? markers.exercises : workout ? section("Workout blocks", "训练项目") : section("Exercises", "训练动作"),
+    ...exerciseBlocks(session, history, `${depth}#`, language),
+    workout && !tests.length ? section("Pain and notes", "疼痛和备注") : section("Tests, pain and notes", "测试、疼痛和备注"),
+    list([...(tests.length || workout ? tests : [t("Tests — None recorded", "测试 — 未记录", language)]),
       `${t("New pain this session", "本次新出现的疼痛", language)} — ${painText(actual.pain, language)}`,
       `${t("Notes", "备注", language)} — ${actual.notes || t("None recorded", "未记录", language)}`]),
-    section("Variables and recommendations", "训练设定和建议"), ...variableBlocks(session, language, history),
-    section("Previous session of the same day type", "上一次同类训练"), ...previousBlocks(session, language)
+    ...(samples.length ? [section("Workout measurements", "本次训练的测量数据"),
+      list(samples.map(sample => sampleText(sample, language)))] : []),
+    ...(!workout ? [section("Variables and recommendations", "训练设定和建议"), ...variableBlocks(session, language, history)] : []),
+    workout ? section("Previous session of the same workout", "上一次同一训练") :
+      section("Previous session of the same day type", "上一次同类训练"), ...previousBlocks(session, language)
   ];
   if (history) blocks.push(`${markers.actions}${t(" · Edit session · Copy for Claude · Share", " · 编辑训练 · 复制给 Claude · 分享", language)}`);
   return `${blocks.join("\n\n")}\n`;
@@ -563,6 +690,24 @@ function formatSession(session, history, language) {
 
 export function formatClaude(session, language = activeLanguage()) {
   return formatSession(session, false, language);
+}
+
+export function formatClaudeExercise(session, exerciseId, language = activeLanguage()) {
+  const plan = session.snapshot.exercises.find(exercise => exercise.id === exerciseId);
+  if (!plan) throw new RangeError(t("Choose an exercise from this workout.", "请选择本次训练中的一个项目。", language));
+  const label = session.snapshot.workout ? t("Workout", "训练", language) : t("Day", "训练日", language);
+  const identity = list([
+    `${t("Date", "日期", language)} — ${session.trainingDate}`,
+    `${label} — ${dayName(session, language)}`,
+    t(`Session — #${session.number}`, `训练场次 — 第 ${session.number} 次`, language),
+    `${t("Plan version", "计划版本", language)} — ${session.snapshot.workout?.version ??
+      session.snapshot.program?.version ?? session.planVersion}`,
+  ]);
+  return [
+    t(header, "这是我的训练记录，请帮我回顾并给出建议。", language),
+    identity,
+    ...exerciseBlocks(session, false, "##", language, [plan]),
+  ].join("\n\n") + "\n";
 }
 
 export function formatHistory(session, language = activeLanguage()) {

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Tracker",
   "short_name": "Tracker",
-  "description": "Log Push, Pull and Legs workouts offline.",
+  "description": "Build and log strength, cardio and fitness test workouts offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

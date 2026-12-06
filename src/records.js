@@ -1,5 +1,6 @@
 import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
+import { validateStoredWorkout } from "./workouts.js";
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
@@ -10,6 +11,7 @@ const EFFORT_STATUSES = ["completed", "modified", "skipped"];
 const SET_STATUSES = [...EFFORT_STATUSES, "not-recorded", "missing"];
 const RUN_STATUSES = [...SET_STATUSES, "partial"];
 const DECISION_STATUSES = ["pending", "accepted", "declined", "superseded"];
+const ACTIVITY_METRICS = ["distanceM", "elapsedS", "speedKmh", "inclinePct", "distanceCm", "strictReps"];
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const string = value => typeof value === "string";
@@ -22,6 +24,7 @@ const bool = value => typeof value === "boolean";
 const optional = (value, check) => value == null || check(value);
 const unique = values => new Set(values).size === values.length;
 const timestamp = value => string(value) && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+const instant = value => timestamp(value) && /(?:Z|[+-]\d\d:\d\d)$/.test(value);
 const calendarDate = value => string(value) && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
@@ -48,10 +51,10 @@ function setting(value, rules = VARIABLES) {
     && optional(value.availableCm, list => Array.isArray(list) && list.every(positive) && unique(list));
 }
 
-function settings(variables, rules = VARIABLES) {
+function settings(variables, rules = VARIABLES, named = false) {
   records(variables, value => setting(value, rules), "variable units or values");
-  requireRecord(unique(variables.map(value => value.id)) && (rules === VARIABLES
-    ? variables.length === VARIABLES.size : variables.some(value => value.id === "run-speed")), "variable IDs");
+  requireRecord(unique(variables.map(value => value.id)) && (named || rules === VARIABLES
+    ? variables.length === rules.size : variables.some(value => value.id === "run-speed")), "variable IDs");
 }
 
 function load(value, units = ["kg", "lb"]) {
@@ -78,6 +81,8 @@ function runEntry(entry) {
 function actualRun(run, plan) {
   requireRecord(object(run) && RUN_STATUSES.includes(run.status), "run status");
   requireRecord(optional(run.scope, scope => scope === "whole-run") && optional(run.reason, string), "run scope or reason");
+  if (plan.mode === "none") requireRecord(["missing", "not-recorded"].includes(run.status)
+    && run.scope == null && run.replacement == null && run.asPlannedConfirmation == null, "unplanned run");
   const ids = new Set(plan.segments.map(item => item.id));
   const segments = run.segments ?? [];
   records(segments, runEntry, "recorded run measurements");
@@ -106,6 +111,20 @@ function actualSide(value) {
     && optional(value.status, status => SET_STATUSES.includes(status)) && optional(value.reason, string);
 }
 
+function observationWindow(value) {
+  return object(value) && instant(value.startAt) && instant(value.endAt)
+    && Date.parse(value.endAt) >= Date.parse(value.startAt)
+    && optional(value.source, source => ["manual", "device-timer"].includes(source));
+}
+
+function biometricSample(value, sets) {
+  return instant(value.at) && ["apple-health", "health-connect"].includes(value.source)
+    && optional(value.plannedSetId, id => text(id) && sets.has(id))
+    && optional(value.period, period => Boolean(value.plannedSetId) && ["effort", "rest"].includes(period))
+    && (value.kind === "heart-rate" ? value.unit === "bpm" && positive(value.value)
+      : value.kind === "active-energy" && value.unit === "kcal" && number(value.value));
+}
+
 function liftEntry(set) {
   return ordinal(set.ordinal) && SET_STATUSES.includes(set.status)
     && optional(set.reason, string) && optional(set.note, string)
@@ -113,9 +132,12 @@ function liftEntry(set) {
     && optional(set.load, load)
     && optional(set.sides, sides => object(sides) && Object.keys(sides).every(side =>
       ["left", "right"].includes(side) && actualSide(sides[side])))
-    && metrics(set, ["holdS", "loweringS", "assistanceKg", "heightCm", "restS"], ["reps", "qualifyingReps"])
+    && metrics(set, ["holdS", "loweringS", "assistanceKg", "heightCm", "restS",
+      "distanceM", "elapsedS", "speedKmh", "inclinePct", "distanceCm"], ["reps", "qualifyingReps", "strictReps"])
     && (set.reps == null || set.qualifyingReps == null || set.qualifyingReps <= set.reps)
-    && flags(set, ["formBreakFlag", "userModified"])
+    && flags(set, ["formBreakFlag", "userModified", "valid"])
+    && optional(set.venue, string)
+    && optional(set.timing, observationWindow) && optional(set.restWindow, observationWindow)
     && optional(set.landingFlags, entries => Array.isArray(entries) && entries.every(flag =>
       object(flag) && ordinal(flag.jump) && ["hard", "unstable"].includes(flag.kind) && optional(flag.heightCm, number))
       && unique(entries.map(flag => flag.jump)))
@@ -161,19 +183,38 @@ function actualMeasurements(actual, snapshot) {
   actualRun(actual.run, snapshot.run);
   actualExercises(actual.exercises, snapshot.exercises);
   records(actual.tests, testAttempt, "test attempts");
+  if (actual.biometricSamples != null) {
+    const recordedSets = new Set(actual.exercises.flatMap(entry => entry.sets.map(set => set.plannedSetId)));
+    records(actual.biometricSamples, sample => biometricSample(sample, recordedSets), "supplied biometric measurements");
+  }
 }
 
-function validateSnapshot(snapshot, program, rules, catalogue) {
+function namedSnapshotRules(snapshot, catalogue) {
+  const rules = new Map();
+  records(snapshot.exercises, plan => /^item-[a-zA-Z0-9-]+$/.test(plan.id ?? "") && catalogue.has(plan.catalogId), "workout exercise identity");
+  for (const plan of snapshot.exercises) {
+    const source = catalogue.get(plan.catalogId);
+    requireRecord(source.name === plan.name && (source.load ? plan.variableId === plan.id : plan.variableId == null)
+      && optional(plan.catalogKey, key => key === source.key), "workout exercise reference");
+    if (source.load) rules.set(plan.id, {name: source.name, key: source.key, unit: source.load[0], basis: source.load[1]});
+  }
+  return rules;
+}
+
+function validateSnapshot(snapshot, program, rules, catalogue, workout) {
   requireRecord(object(snapshot) && [1, 2, 3].includes(snapshot.pullUpPhase), "session plan snapshot");
-  settings(snapshot.variables, rules);
+  settings(snapshot.variables, rules, Boolean(workout));
   const ids = new Set(snapshot.variables.map(row => row.id));
   if (program) requireRecord(object(snapshot.program) && snapshot.program.id === program.id && text(snapshot.program.name)
     && ordinal(snapshot.program.version) && bool(snapshot.program.runEnabled)
     && (snapshot.program.key == null ? snapshot.program.version <= program.version
       : snapshot.program.key === program.key), "program snapshot");
+  if (workout) requireRecord(object(snapshot.workout) && snapshot.workout.id === workout.id
+    && text(snapshot.workout.name) && ordinal(snapshot.workout.version) && !snapshot.program, "workout snapshot");
   const run = snapshot.run;
-  requireRecord(object(run) && (program && run.mode === "none"
+  requireRecord(object(run) && ((program || workout) && run.mode === "none"
     || ["intervals", "test"].includes(run.mode) && number(run.inclinePct)), "run plan");
+  requireRecord(!workout || run.mode === "none", "separate run in named workout");
   records(run.segments, segment => text(segment.id) && ["warm-up", "interval", "recovery", "cool-down", "test"].includes(segment.kind)
     && metrics(segment, ["distanceM", "speedKmh", "inclinePct", "durationS", "approxSpeedKmh"], ["ordinal"])
     && optional(segment.speedRangeKmh, value => range(value, number))
@@ -183,7 +224,12 @@ function validateSnapshot(snapshot, program, rules, catalogue) {
   records(snapshot.exercises, plan => text(plan.id) && text(plan.name) && text(plan.equipment) && ordinal(plan.setCount)
     && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => ids.has(id))
     && optional(plan.target, target => load(target, ["kg", "cm", "s"]))
-    && optional(plan.instruction, string), "exercise prescriptions");
+    && optional(plan.instruction, string) && optional(plan.loadStepKg, positive)
+    && optional(plan.metrics, fields => Array.isArray(fields) && unique(fields)
+      && fields.every(field => ACTIVITY_METRICS.includes(field)))
+    && optional(plan.testKind, kind => TEST_UNITS.has(kind))
+    && (plan.kind !== "fitness-test" || TEST_UNITS.has(plan.testKind))
+    && metrics(plan, ["distanceM", "durationS", "inclinePct"]), "exercise prescriptions");
   requireRecord(unique(snapshot.exercises.map(item => item.id))
     && (snapshot.exercises.length > 0 || program && run.mode !== "none"), "planned exercise IDs");
   for (const plan of snapshot.exercises) {
@@ -227,24 +273,27 @@ function decision(entry) {
 
 const snapshotProgramId = session => session?.snapshot?.program?.id ?? DEFAULT_PROGRAM_ID;
 
-function sessionClose(close, sessions, program, rules) {
+function sessionClose(close, sessions, program, rules, workout) {
   requireRecord(object(close), "closing summary");
-  settings(close.variables, rules);
+  settings(close.variables, rules, Boolean(workout));
   const ids = new Set(close.variables.map(row => row.id));
-  const matchingProgram = record => snapshotProgramId(record) === (program?.id ?? DEFAULT_PROGRAM_ID);
+  const matchingScope = record => workout ? record?.snapshot?.workout?.id === workout.id
+    : !record?.snapshot?.workout && snapshotProgramId(record) === (program?.id ?? DEFAULT_PROGRAM_ID);
   records(close.recommendations, entry => recommendation(entry, rules), "recommendations");
   records(close.earlierSuggestions, entry => recommendation(entry, rules)
     && sessions.get(entry.sourceSessionId)?.number === entry.sourceNumber
     && sessions.get(entry.sourceSessionId)?.trainingDate === entry.sourceDate
-    && matchingProgram(sessions.get(entry.sourceSessionId)), "earlier recommendations");
+    && matchingScope(sessions.get(entry.sourceSessionId)), "earlier recommendations");
   records(close.blockedRules, entry => ids.has(entry.id) && text(entry.text), "blocked progression rules");
   requireRecord(Array.isArray(close.displayedVariableIds) && close.displayedVariableIds.every(id => ids.has(id)), "displayed variable IDs");
   const weekly = close.weeklyRun;
-  requireRecord((program && weekly == null) || (object(weekly) && ordinal(weekly.week) && calendarDate(weekly.anchorDate)
+  requireRecord(((program || workout) && weekly == null) || (object(weekly) && ordinal(weekly.week) && calendarDate(weekly.anchorDate)
     && text(weekly.statusAtClose) && optional(weekly.decision, decision)
     && optional(weekly.recommendation, entry => object(entry) && recommendation(entry))), "weekly run decision");
+  if (workout) requireRecord(weekly == null && !close.recommendations.length && !close.earlierSuggestions.length
+    && !close.blockedRules.length, "stock progression in a named workout");
   const context = close.context;
-  requireRecord(object(context) && [1, 2, 3, 4].includes(context.weekInCycle) && bool(context.testWeek)
+  requireRecord(object(context) && (workout || [1, 2, 3, 4].includes(context.weekInCycle) && bool(context.testWeek))
     && optional(context.weekNumber, ordinal)
     && optional(context.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(context.previousClosedWeekRunDecision, decision), "export context");
@@ -253,7 +302,7 @@ function sessionClose(close, sessions, program, rules) {
   const previous = close.previousSession;
   if (previous != null) {
     const source = sessions.get(previous.sessionId);
-    requireRecord(object(previous) && source && matchingProgram(source) && source.status === "finished" && source.number === previous.number
+    requireRecord(object(previous) && source && matchingScope(source) && source.status === "finished" && source.number === previous.number
       && source.trainingDate === previous.trainingDate && ordinal(previous.revision) && previous.revision <= source.revision
       && optional(previous.runStatus, status => RUN_STATUSES.includes(status)), "previous session reference");
     records(previous.intervals, runEntry, "previous run intervals");
@@ -261,14 +310,17 @@ function sessionClose(close, sessions, program, rules) {
   }
 }
 
-function validateSession(session, sessions, status, programs, customRules, catalogue) {
-  requireRecord(session.status === status && DAYS.includes(session.day) && calendarDate(session.trainingDate)
+function validateSession(session, sessions, status, programs, customRules, catalogue, workouts) {
+  const named = session.snapshot?.workout;
+  requireRecord(session.status === status && (named ? session.day === "Workout" : DAYS.includes(session.day)) && calendarDate(session.trainingDate)
     && timestamp(session.startedAt) && text(session.timeZone) && text(session.planVersion) && ordinal(session.revision)
     && optional(session.transferId, validTransferId), "session identity");
   const program = session.snapshot?.program && programs.get(session.snapshot.program.id);
+  const workout = named && workouts.get(named.id);
   requireRecord(!session.snapshot?.program || program, "session program reference");
-  const rules = program ? customRules : VARIABLES;
-  validateSnapshot(session.snapshot, program, rules, catalogue);
+  requireRecord(!named || workout, "session workout reference");
+  const rules = workout ? namedSnapshotRules(session.snapshot, catalogue) : program ? customRules : VARIABLES;
+  validateSnapshot(session.snapshot, program, rules, catalogue, workout);
   actualMeasurements(session.actual, session.snapshot);
   records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
     && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
@@ -277,7 +329,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
     && session.editHistory.every((entry, index) => entry.revision === index + 2), "historical edit revisions");
   if (status === "finished") {
     requireRecord(timestamp(session.finishedAt), "session finish timestamp");
-    sessionClose(session.close, sessions, program, rules);
+    sessionClose(session.close, sessions, program, rules, workout);
   } else {
     requireRecord(session.finishedAt == null && session.close == null && session.revision === 1, "unfinished session status");
   }
@@ -286,7 +338,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
   requireRecord(revisions.length === session.revision - 1 && revisions.every((entry, index) => entry.revision === index + 1), "preserved revision sequence");
   for (const revision of revisions) {
     actualMeasurements(revision.actual, session.snapshot);
-    sessionClose(revision.close, sessions, program, rules);
+    sessionClose(revision.close, sessions, program, rules, workout);
   }
   if (session.inputs != null) {
     requireRecord(object(session.inputs) && Object.values(session.inputs).every(string), "draft input text");
@@ -327,7 +379,7 @@ function programRules(state) {
   requireRecord(unique(customs.map(entry => entry.id)), "unique custom exercise IDs");
   requireRecord(unique(customs.map(entry => entry.key).filter(Boolean)), "unique custom exercise keys");
   const catalogue = exerciseCatalog(state);
-  requireRecord(unique(catalogue.map(entry => entry.name.trim().toLowerCase())), "unique exercise names");
+  requireRecord(unique(customs.map(entry => entry.name.trim().toLowerCase())), "unique custom exercise names");
   const rules = new Map([["run-speed", VARIABLES.get("run-speed")], ...catalogue.flatMap(({id, name, key, load}) =>
     load ? [[id, {name, key, unit: load[0], basis: load[1]}]] : [])]);
   const list = state.programs ?? [];
@@ -361,6 +413,14 @@ function validateState(state) {
     && ["back-squat", "goblet-squat"].includes(state.settings.variants.squat), "plan settings");
   settings(state.settings.variables);
   const {programs, rules, catalogue} = programRules(state);
+  const named = state.workouts ?? [];
+  const entries = [...catalogue.values()];
+  records(named, workout => {
+    try { return Boolean(validateStoredWorkout(workout, entries)); }
+    catch { return false; }
+  }, "saved workouts");
+  requireRecord(unique(named.map(({id}) => id)), "unique workout IDs");
+  const workouts = new Map(named.map(workout => [workout.id, workout]));
   requireRecord(optional(state.settings.programId, id => id === DEFAULT_PROGRAM_ID || programs.has(id)), "selected program");
   requireRecord(Array.isArray(state.sessions) && optional(state.draft, object) && object(state.suggestionStates)
     && ordinal(state.nextSessionNumber) && optional(state.anchorDate, calendarDate), "workout index");
@@ -374,11 +434,12 @@ function validateState(state) {
   }
   requireRecord(unique([...sessions.values()].map(session => session.transferId).filter(Boolean)), "unique workout transfer IDs");
   for (const session of state.sessions) {
-    validateSession(session, sessions, "finished", programs, rules, catalogue);
+    validateSession(session, sessions, "finished", programs, rules, catalogue, workouts);
+    if (session.snapshot.workout) continue;
     const program = snapshotProgramId(session);
     requireRecord(calendarDate(program === DEFAULT_PROGRAM_ID ? state.anchorDate : programs.get(program)?.anchorDate), "training cycle anchor");
   }
-  for (const session of drafts) validateSession(session, sessions, "draft", programs, rules, catalogue);
+  for (const session of drafts) validateSession(session, sessions, "draft", programs, rules, catalogue, workouts);
   records(state.painReports, entry => text(entry.id) && painReport(entry, sessions), "pain report links");
   requireRecord(unique(state.painReports.map(({id}) => id)), "unique pain report IDs");
   records(state.weekDecisions, entry => ordinal(entry.week) && decision(entry)
@@ -478,12 +539,17 @@ export function importWorkoutTransfer(state, json) {
     ? originProgram.key === program.key : originProgram.name === program.name))) {
     throw new RangeError("Restore a backup that includes this workout’s program before importing the workout.");
   }
-  const variableRules = program ? rules : VARIABLES;
-  validateSnapshot(source.snapshot, program, variableRules, catalogue);
+  const originWorkout = source.snapshot?.workout;
+  const workout = originWorkout && (state.workouts ?? []).find(row => row.id === originWorkout.id);
+  if (originWorkout && !workout) {
+    throw new RangeError("Restore a backup that includes this workout before importing the session.");
+  }
+  const variableRules = workout ? namedSnapshotRules(source.snapshot, catalogue) : program ? rules : VARIABLES;
+  validateSnapshot(source.snapshot, program, variableRules, catalogue, workout);
   actualMeasurements(source.actual, source.snapshot);
   const validateTransferClose = close => {
     requireRecord(object(close), "transferred closing variables");
-    settings(close.variables, variableRules);
+    settings(close.variables, variableRules, Boolean(workout));
   };
   validateTransferClose(source.close);
   records(source.revisions ?? [], revision => {
