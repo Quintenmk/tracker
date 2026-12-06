@@ -85,7 +85,8 @@ function exerciseObservation(session, exercise, entry) {
     : performed.length < exercise.setCount;
   const labels = new Set(performed.map(set => set.exercise ?? exercise.name));
   const name = labels.size === 1 ? [...labels][0] : exercise.name;
-  const incomplete = missing || sets.length !== performed.length || performed.length === 0;
+  const incomplete = missing || sets.length !== performed.length || performed.length === 0 ||
+    performed.some(set => set.stoppedEarly);
   const row = { name, date: session.trainingDate, number: session.number, metrics: [] };
   if (labels.size > 1) return { ...row, issue: "Different exercise variations in the session" };
   if (incomplete) {

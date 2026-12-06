@@ -1,0 +1,34 @@
+tracker-gym-scene {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(155deg, #415757 0%, #233432 60%, #16201f 100%);
+  touch-action: none;
+  user-select: none;
+}
+tracker-gym-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* The console stays usable when a browser has disabled canvas. */
+.gym-no-canvas {
+  cursor: default;
+  background:
+    linear-gradient(transparent 62%, #405047 62%, #23332d),
+    repeating-linear-gradient(90deg, transparent 0 16%, #52635c 16% 17%),
+    linear-gradient(135deg, #aac2b8, #e0d2b2 48%, #748e81);
+}
+.gym-no-canvas canvas { visibility: hidden; }
+@media (pointer: fine) {
+  tracker-gym-scene { cursor: grab; }
+  tracker-gym-scene:active { cursor: grabbing; }
+  tracker-gym-scene[data-over-target="true"] { cursor: pointer; }
+}
+@media (prefers-reduced-motion: reduce) {
+  tracker-gym-scene, tracker-gym-scene:active { cursor: default; }
+}
+tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }

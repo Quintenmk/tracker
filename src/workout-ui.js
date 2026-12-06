@@ -77,8 +77,9 @@ function itemEditor(state, entry, item, index, refresh) {
   const move = direction => {
     const destination = index + direction;
     [draft.items[index], draft.items[destination]] = [draft.items[destination], item];
-    openedItem = item.id;
     refresh();
+    const row = document.querySelectorAll(".program-exercises > li")[destination];
+    (row.querySelector(`[data-move="${direction}"]`) ?? row.querySelector("[data-move]")).focus();
   };
   const timed = isTimed(entry);
   const count = timed ? t("Attempts or intervals", "尝试或间歇次数") : t("Sets", "组数");
@@ -93,7 +94,9 @@ function itemEditor(state, entry, item, index, refresh) {
         "记录重量并填写每档增量后，会显示附近可用的重量。例如，用 10 公斤训练、每档相差 2 公斤时，可用重量为 2、4、6、8、10 公斤，并可继续向上增加。");
   };
   if (entry.load?.[0] === "kg") updateWeights();
-  return h("li", {}, h("details", { className: "program-exercise", open: openedItem === item.id,
+  const arrow = (direction, label, symbol) => h("button", {type:"button", "data-move":direction,
+    title:label, "aria-label":label, onClick:() => move(direction)}, symbol);
+  return h("li", {className: draft.items.length > 1 ? "reorderable" : ""}, h("details", { className: "program-exercise", open: openedItem === item.id,
     onInput: () => { summary.textContent = itemSummary(item, entry); },
     onToggle: event => {
       if (!event.currentTarget.isConnected) return;
@@ -118,9 +121,11 @@ function itemEditor(state, entry, item, index, refresh) {
       h("div", { onInput: updateWeights }, numeric(item, "loadStepKg", t("Step (kg)", "每档增量（公斤）"), { min: ".01", max: 1000, step: "any" })),
       weights) : null,
     h("div", { className: "buttons" },
-      index > 0 ? button(t("Move up", "上移"), () => move(-1)) : null,
-      index < draft.items.length - 1 ? button(t("Move down", "下移"), () => move(1)) : null,
-      button(t("Remove exercise", "移除动作"), () => { draft.items.splice(index, 1); refresh(); }, "danger"))));
+      button(t("Remove exercise", "移除动作"), () => { draft.items.splice(index, 1); refresh(); }, "danger"))),
+    draft.items.length > 1 && h("div", {className:"exercise-order", role:"group",
+      "aria-label":t(`Reorder ${catalogueName(entry)}, ${index + 1} of ${draft.items.length}`, `调整${catalogueName(entry)}顺序，第${index + 1}项，共${draft.items.length}项`)},
+      index > 0 && arrow(-1, t("Move up", "上移"), "↑"),
+      index < draft.items.length - 1 && arrow(1, t("Move down", "下移"), "↓")));
 }
 
 function cataloguePicker(catalogue, { save, refresh }) {
@@ -212,9 +217,9 @@ export function renderWorkoutEditor(state, { save, refresh, back }) {
         draft.items.map((item, index) => itemEditor(state, byId.get(item.catalogId), item, index, refresh))) :
         h("p", { className: "muted" }, t("No exercises added yet", "尚未添加动作"))),
     h("button", { type: "submit", className: "primary full", disabled: !draft.items.length }, t("Save workout plan", "保存训练计划"))),
-    draft.id ? h("details", {}, h("summary", {}, t("Archive workout plan", "归档训练计划")),
-      h("p", { className: "muted" }, t("Hide this plan from Home. Its training history stays available.", "在首页隐藏此计划，训练历史仍可查看。")),
-      button(t("Archive this plan", "归档此计划"), () => {
+    draft.id ? h("details", {}, h("summary", {}, t("Delete workout plan", "删除训练计划")),
+      h("p", { className: "muted" }, t("Remove this plan from your workouts? You can still view its sessions in History.", "从训练计划中移除？已记录的训练仍可在历史中查看。")),
+      button(t("Delete this plan", "删除此计划"), () => {
         const {id} = draft;
         save(next => removeWorkout(next, id), { after: back });
       }, "danger")) : null,

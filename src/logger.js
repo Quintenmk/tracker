@@ -1,4 +1,9 @@
 import { h } from "./dom.js";
+import { isChestPress, unfinishedChestSet } from "./chest-press.js";
+import { renderChestStation } from "./chest-station.js";
+import { liveKind, liveResultDiffers } from "./live-effort.js";
+import { renderLiveStation } from "./live-station.js";
+import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import {
   blockFields, blockResultDiffers, completeMeasuredResult, effortName, exerciseName, isMeasuredBlock, setLine, targetText, testVenueChoices
 } from "./format.js";
@@ -610,6 +615,8 @@ function storeSet(session, exercise, set, values) {
     if (landingsChanged) actual.landingConfirmation = null;
   }
   put(actual.sets, "plannedSetId", entry);
+  if (session.ui?.liveEffort?.setId === set.id && session.ui.liveEffort.phase === "ready") delete session.ui.liveEffort;
+  if (session.ui?.chestPress?.[set.id]?.phase === "ready") delete session.ui.chestPress[set.id];
 }
 
 function targetLoad(exercise, value) {
@@ -686,7 +693,7 @@ function completeManualSet(exercise, record) {
   }
 }
 
-function editSet(session, exercise, set, transform) {
+export function editSet(session, exercise, set, transform) {
   const current = actualSet(session, exercise, set);
   const prior = current?.status === "skipped" ? { reason: current.reason } : current;
   const reason = session.inputs?.["set/" + set.id + "/reason"]?.trim();
@@ -697,7 +704,7 @@ function editSet(session, exercise, set, transform) {
     const hasResult = blockFields(exercise, record).some(({ key }) => record[key] != null) ||
       record.valid != null || Boolean(record.venue || record.reason);
     if (!current && !hasResult) return;
-    storeSet(session, exercise, set, { ...record, status: blockResultDiffers(exercise, record) ? "modified" : "completed" });
+    storeSet(session, exercise, set, { ...record, status: record.stoppedEarly || blockResultDiffers(exercise, record) ? "modified" : "completed" });
     return;
   }
   const loadChanged = (value, target) => value != null && target != null && value !== target;
@@ -705,7 +712,8 @@ function editSet(session, exercise, set, transform) {
   const differentLoad = load => load?.value != null && target != null &&
     (load.unit !== exercise.target.unit || loadChanged(load.value, target));
   const compound = sides.some(side => differentLoad(record.sides?.[side]?.load));
-  const altered = record.userModified || compound || record.exercise !== exercise.name ||
+  const liveDeviation = liveKind(exercise) && liveResultDiffers(exercise, record);
+  const altered = record.userModified || record.stoppedEarly || liveDeviation || compound || record.exercise !== exercise.name ||
     differentLoad(record.load) || loadChanged(record.assistanceKg ?? record.heightCm, target);
   storeSet(session, exercise, set, { ...record, status: altered ? "modified" : "completed" });
   if (completeManualSet(exercise, record)) startSetRest(session, exercise, set);
@@ -736,14 +744,6 @@ function variantField(session, actions, exercise, set, actual) {
     }, options.map(({ name }) => h("option", { value: name, selected: name === (actual.exercise ?? exercise.name) }, term(name)))));
 }
 
-function actualLoad(session, exercise, record, value, unit) {
-  const variant = exercise.alternatives?.find(alternative => alternative.name === record.exercise);
-  const variable = variant && session.snapshot.variables.find(candidate => candidate.id === variant.variableId);
-  return {
-    value, unit, basis: variable?.basis ?? exercise.target?.basis ?? null
-  };
-}
-
 function loadEntry(session, actions, exercise, set, actual, side, simple = false) {
   const current = side ? actual.sides?.[side]?.load : actual.load;
   const name = side ? side + "/load" : "load";
@@ -754,11 +754,10 @@ function loadEntry(session, actions, exercise, set, actual, side, simple = false
   const label = simple ? t("Weight", "重量") : side === "left" ? t("Left load", "左侧重量") :
     side === "right" ? t("Right load", "右侧重量") : t("Actual load", "实际重量");
   const assign = (draft, record, value, selectedUnit) => {
-    const load = actualLoad(draft, exercise, record, value, selectedUnit);
-    if (side) {
-      const item = (record.sides ??= {})[side] ??= {};
-      item.load = load;
-    } else record.load = load;
+    const item = side ? ((record.sides ??= {})[side] ??= {}) : record;
+    const variant = exercise.alternatives?.find(alternative => alternative.name === record.exercise);
+    const variable = variant && draft.snapshot.variables.find(candidate => candidate.id === variant.variableId);
+    item.load = {value, unit: selectedUnit, basis: item.load?.basis ?? variable?.basis ?? exercise.target?.basis ?? null};
   };
   const replacingUnit = current?.value != null && unit !== current.unit;
   const field = numberField(session, actions, key, label + t(" (" + unit + ")", "（" + term(unit) + "）"),
@@ -970,15 +969,33 @@ function noteField(session, actions, exercise, set, actual) {
   });
 }
 
+function needsSetInput(session, exercise, set) {
+  const actual = actualSet(session, exercise, set);
+  if (!actual?.status) return true;
+  if (actual.status === "skipped" || actual.stoppedEarly || (liveKind(exercise) && actual.timing?.source === "device-timer")) return false;
+  return !completeManualSet(exercise, actual);
+}
+
 function firstOpenSet(session, exercise) {
-  const index = exercise.sets.findIndex(set => {
-    const actual = actualSet(session, exercise, set);
-    return !actual?.status || (actual.status !== "skipped" && !completeManualSet(exercise, actual));
-  });
-  return Math.max(0, index);
+  const index = exercise.sets.findIndex(set => needsSetInput(session, exercise, set));
+  return index < 0 ? exercise.sets.length - 1 : index;
 }
 
 function openExercise(session, exercise) {
+  const effort = session.ui?.liveEffort;
+  if (effort?.exerciseId === exercise.id)
+    return {view:"exercise", exerciseId:exercise.id, setIndex:exercise.sets.findIndex(set => set.id === effort.setId)};
+  if (isChestPress(exercise)) {
+    const unfinished = unfinishedChestSet(session);
+    const liveIndex = unfinished?.exerciseId === exercise.id ? unfinished.setIndex : -1;
+    const restingIndex = exercise.sets.findIndex(set => session.timer?.kind === "rest" && session.timer.key === set.id && remainingSeconds(session.timer));
+    if (liveIndex >= 0 || restingIndex >= 0) {
+      return { view: "exercise", exerciseId: exercise.id, setIndex: liveIndex >= 0 ? liveIndex : restingIndex };
+    }
+    if (exercise.sets.every(set => actualSet(session, exercise, set))) {
+      return { view: "exercise", exerciseId: exercise.id, setIndex: exercise.sets.length - 1 };
+    }
+  }
   return { view: "exercise", exerciseId: exercise.id, setIndex: firstOpenSet(session, exercise) };
 }
 
@@ -1249,21 +1266,110 @@ function renderTests(session, actions) {
 }
 
 export function renderLogger(session, actions) {
-  const timer = timerLogger(session, actions);
-  actions = timer.actions;
   const cursor = session.cursor;
   const exercise = cursor?.view === "exercise" && session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
+  const place = exercise && stationForExercise(exercise, actualSet(session, exercise, exercise.sets[cursor.setIndex ?? 0]));
+  const unfinished = unfinishedChestSet(session);
+  const effort = session.ui?.liveEffort;
+  const working = effort?.phase === "active" || effort?.phase === "confirm";
+  const liveStation = exercise && unfinished?.exerciseId === exercise.id;
+  const station = exercise && isChestPress(exercise) && (liveStation || !actions.compact && place.id === "chest-press");
+  const open = view => actions.update(draft => { draft.cursor = view; });
+  const resumeEffort = () => open(openExercise(session, session.snapshot.exercises.find(item => item.id === effort.exerciseId)));
+  if (unfinished && exercise && liveKind(exercise)) {
+    const chest = session.snapshot.exercises.find(item => item.id === unfinished.exerciseId);
+    return h("div", {className:"card"}, button(t("Resume chest press set", "继续推胸训练"), () => open(openExercise(session, chest))),
+      button(t("Workout overview","训练概览"),() => open(null)));
+  }
+  if (working && cursor && (exercise?.id !== effort.exerciseId || exercise.sets[cursor.setIndex]?.id !== effort.setId))
+    return h("div", {className:"card"}, button(t("Resume unfinished effort", "继续未完成的训练"), resumeEffort),button(t("Workout overview","训练概览"),() => open(null)));
+  const wrapUp = exercise && !liveStation && !working ? () => actions.update(draft => {
+    const ended = (draft.ui ??= {}).endedExercises ??= [];
+    if (draft.ui.liveEffort?.exerciseId === exercise.id) delete draft.ui.liveEffort;
+    if (!ended.includes(exercise.id)) ended.push(exercise.id);
+    draft.cursor = null;
+  }) : null;
+  if (station && (!cursor.manual || liveStation)) {
+    const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
+    return renderChestStation(session, exercise, unfinished, {
+      ...actions, wrapUp, overview: () => open(null),
+      editSets: () => open({ ...cursor, manual: true }),
+      nextExercise: next && (() => open(null))
+    });
+  }
+  const timer = timerLogger(session, actions);
+  actions = timer.actions;
   const hasRun = session.snapshot.run.mode !== "none";
   const showRun = hasRun && cursor?.view === "run";
   const showTests = cursor?.view === "tests";
   const overview = !showRun && !showTests && !exercise;
-  const open = view => actions.update(draft => { draft.cursor = view; });
+  if (overview && !actions.compact) {
+    const items = session.snapshot.exercises;
+    const destinations = items.map(item => {
+      const position = openExercise(session, item);
+      const actual = actualSet(session, item, item.sets[position.setIndex]);
+      return {id: item.id, name: exerciseName(item), go: () => open(position), place: stationForExercise(item, actual),
+        pending: !session.ui?.endedExercises?.includes(item.id) && item.sets.some(set => needsSetInput(session, item, set))};
+    });
+    if (hasRun) destinations.unshift({id: "legacy-run", name: t("Run", "跑步"), go: () => open({view: "run"}),
+      place: stationForExercise("run"), pending: session.actual.run.scope !== "whole-run" &&
+        session.snapshot.run.segments.some(segment => isUnrecorded(session.actual.run, segment))});
+    const next = destinations.find(item => item.id === (unfinished?.exerciseId ?? effort?.exerciseId)) ?? destinations.find(item => item.pending);
+    const others = destinations.filter(item => item !== next);
+    const choose = (item, title = item.name) => button(title, item.go, {className: "floor-choice", "aria-label": title});
+    const shared = h("div", {className: "floor-shared", hidden: true});
+    const roomIds = new Set(destinations.map(item => item.place.room));
+    const initialPlace = (next ?? destinations[0])?.place;
+    actions.onFloor(initialPlace, station => {
+      const matches = destinations.filter(item => item.place.id === station.id);
+      if (matches.length === 1) matches[0].go();
+      if (matches.length > 1) {
+        shared.hidden = false;
+        const title = h("h2", {tabIndex: -1}, t("Choose your exercise", "选择你的动作"));
+        shared.replaceChildren(title, ...matches.map(item => choose(item, destinations.filter(other => other.name === item.name).length > 1
+          ? `${destinations.indexOf(item) + 1}. ${item.name}` : item.name)));
+        title.focus();
+      }
+      return matches.length > 0;
+    });
+    return h("section", {className: "floor-panel", "data-gym-floor": ""},
+      h("div", {className: "floor-heading"},
+        h("span", {className: "floor-session"}, t(`Session #${session.number}`, `第 ${session.number} 次训练`)),
+        h("h1", {}, session.snapshot.workout?.name ?? term(session.day))),
+      next && h("div", {className: "floor-next"},
+        h("small", {}, t("Up next", "下一个动作") + " · " + t(next.place.name, next.place.zh)), choose(next)),
+      shared,
+      others.length > 0 && h("details", {className: "floor-list"}, h("summary", {}, t("Workout exercises", "训练动作")),
+        roomIds.size > 1 && h("label", {className: "field"}, t("View workout area", "查看训练所在区域"),
+          h("select", {onChange: event => { shared.hidden = true; actions.lookAtRoom(event.target.value); }},
+            GYM_ROOMS.filter(room => roomIds.has(room.id)).map(room =>
+              h("option", {value: room.id, selected: room.id === initialPlace?.room}, t(room.name, room.zh))))),
+        others.map(item => choose(item))),
+      !session.snapshot.workout && button(t("Log additional tests", "记录其他测试"), () => open({view: "tests"})),
+      timer.mount,
+      button(t("Stop workout", "停止训练"), actions.finish, {className: next ? "floor-review" : "button-primary"}));
+  }
+  if (!actions.compact && !overview) {
+    actions.onStation(place || (showRun ? stationForExercise("run") : null), {
+      exerciseId:exercise?.catalogId ?? exercise?.variableId ?? exercise?.id,
+      phase:effort && exercise?.id === effort.exerciseId ? effort.phase : "ready",
+      inclinePct:effort?.exerciseId === exercise?.id && effort?.fields.inclinePct?.trim() ? Number(effort.fields.inclinePct.replace(",",".")) : undefined
+    });
+  }
+  const live = exercise && liveKind(exercise) && (!actions.compact && !cursor.manual || working);
   const choiceClass = actions.compact ? "compact-choice" : "card";
   return h("div", { className: actions.compact ? "logger-stack logger-compact" : "logger-stack" },
     !overview && button(t("Workout overview", "训练概览"), () => open(null)),
+    station && cursor.manual && button(t("Back to chest press station", "返回推胸训练区"),
+      () => open(openExercise(session, exercise))),
     showRun && renderRun(session, actions),
     showTests && renderTests(session, actions),
-    exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
+    live ? renderLiveStation(session, actions, exercise, cursor.setIndex ?? 0, {
+      resume:resumeEffort,
+      next:index => open(index < 0 ? null : {...cursor,setIndex:index}),
+      manual:() => open({...cursor,manual:true})
+    }) : exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
+    exercise && liveKind(exercise) && cursor.manual && !actions.compact && button(t("Back to live station","返回实时训练区"), () => open(openExercise(session, exercise))),
     overview && h("section", { className: actions.compact ? "logger-stack compact-overview" : "logger-stack" },
       h("h2", {}, session.snapshot.workout?.name ?? t("Today's workout", "今日训练")),
       hasRun && h("article", { className: choiceClass },
@@ -1277,9 +1383,10 @@ export function renderLogger(session, actions) {
             "已记录 " + recorded + " 组，共 " + item.sets.length + " 组")));
       }),
       !session.snapshot.workout && button(t("Log additional tests", "记录其他测试"), () => open({ view: "tests" }))),
+    wrapUp && button(t("Finish exercise here", "在此结束动作"), wrapUp, {className: "full"}),
     !overview ? [
       h("div", { className: "thumb-actions logger-footer timer-only" }, timer.mount),
-      button(t("Review workout", "核对训练记录"), actions.finish, { className: "full" })
+      button(t("Stop workout", "停止训练"), actions.finish, { className: "full" })
     ] : h("div", { className: "thumb-actions logger-footer" }, timer.mount,
-      button(t("Review workout", "核对训练记录"), actions.finish, { className: "button-primary" })));
+      button(t("Stop workout", "停止训练"), actions.finish, { className: "button-primary" })));
 }

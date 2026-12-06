@@ -1,13 +1,17 @@
-const RELEASE = "14c0e7380f33be84";
+const RELEASE = "edf6d38634461803";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
 const APP_SHELL = [
-  "./", "./index.html", "./styles.css", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css", "./gym-scene.css", "./station.css", "./manifest.webmanifest",
   "./icons/workout-180.png", "./icons/workout-192.png", "./icons/workout-512.png",
   "./icons/splash-750x1334.png", "./icons/splash-1125x2436.png", "./icons/splash-1170x2532.png",
   "./icons/splash-1179x2556.png", "./icons/splash-1290x2796.png", "./icons/splash-1320x2868.png",
   "./src/app.js", "./src/db.js", "./src/dom.js", "./src/model.js",
+  "./src/gym-scene.js", "./src/gym-equipment.js", "./src/gym-layout.js", "./src/gym-guide.js",
+  "./src/chest-press.js", "./src/chest-station.js",
+  "./src/gym-motion.js",
+  "./src/live-effort.js", "./src/live-station.js",
   "./src/logger.js", "./src/format.js", "./src/timer.js", "./src/progress.js", "./src/records.js", "./src/history.js", "./src/info.js",
   "./src/i18n.js", "./src/terms.js", "./src/exercise-zh.js", "./src/programs.js", "./src/workouts.js", "./src/workout-ui.js"
 ];
@@ -57,8 +61,8 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    if (request.mode === "navigate") return cache.match("./index.html");
-    const response = await cache.match(request, { ignoreSearch: true });
+    const asset = request.mode === "navigate" ? new URL("./index.html", self.registration.scope).href : request.url;
+    const response = await cache.match(new Request(asset), { ignoreSearch: true });
     if (response) return response;
     if (await preservePreviousShell(cache)) {
       // Requests from tabs opened before the upgrade may still use retired paths.
@@ -66,6 +70,23 @@ self.addEventListener("fetch", event => {
         const previous = await (await caches.open(key)).match(request, { ignoreSearch: true });
         if (previous) return previous;
       }
+    }
+    // A browser can evict part of the shell. Repair only a known file from
+    // this release so a running workout cannot acquire incompatible modules.
+    const path = new URL(asset);
+    path.search = "";
+    if (APP_SHELL.some(entry => new URL(entry, self.registration.scope).href === path.href)) {
+      try {
+        const worker = await fetch(new URL("./service-worker.js", self.registration.scope), {cache: "no-store"});
+        if (worker.ok && (await worker.text()).startsWith(`const RELEASE = "${RELEASE}";`)) {
+          const restored = await fetch(path.href, {cache: "no-store"});
+          if (restored.ok) {
+            await cache.put(path.href, restored.clone());
+            return restored;
+          }
+        }
+      } catch { /* The device may be offline. */ }
+      return new Response("Tracker needs to reconnect to restore this file.", {status: 503});
     }
     return new Response("", { status: 404 });
   })());

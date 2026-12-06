@@ -1,5 +1,5 @@
 import { activeLanguage, isChinese, t } from "./i18n.js";
-import { term } from "./terms.js";
+import { chestStackName, term } from "./terms.js";
 
 const header = "Workout log from my tracker. Please review and advise.";
 const missing = "Not recorded";
@@ -58,7 +58,7 @@ function durationRange({ min, max }, language) {
   return t(`${min}–${max} s`, `${min}–${max} 秒`, language);
 }
 
-function countRange({ min, max }) {
+export function countRange({ min, max }) {
   return min === max ? String(min) : `${min}–${max}`;
 }
 
@@ -451,7 +451,8 @@ function setMetrics(result, plan, entry, language) {
     const confirmed = entry.landingConfirmation === true
       ? flags.length ? t("other landings soft and stable", "其余落地轻柔稳定", language)
         : t("all landings soft and stable", "落地均轻柔稳定", language)
-      : t("landing confirmation not recorded", "未记录落地确认", language);
+      : entry.landingConfirmation === false ? t("landings not confirmed", "落地情况未获确认", language)
+        : t("landing confirmation not recorded", "未记录落地确认", language);
     return parts(`${measure(result.heightCm, "cm", t("height not recorded", "高度未记录", language), language)} × ${reps}`, ...flags, confirmed);
   }
   if (plan.kind === "assisted" && !result.load) {
@@ -487,7 +488,15 @@ export function setLine(ordinal, result, plan, entry, history, language = active
   const method = history && result.method === "done-as-planned" ? t("Done as planned", "按计划完成", language) : null;
   const rest = history && result.restS != null ? t(`Actual rest ${seconds(result.restS, language)}`,
     `实际休息 ${seconds(result.restS, language)}`, language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), result.reason, method, rest, observed)}`;
+  const addOn = result.chestPin?.addOn ? t("Fine weight engaged", "已加微调配重", language) : null;
+  const stopped = result.stoppedEarly ? t("Stopped early", "提前结束", language) : null;
+  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), addOn, stopped, result.reason, method, rest, observed)}`;
+}
+
+export function chestStackLine(entry, language = activeLanguage()) {
+  const id = entry?.chestStack?.id ?? entry?.sets?.find(set => set.chestPin)?.chestPin.profileId;
+  const name = chestStackName(id, language);
+  return name ? `${t("Stack layout", "配重配置", language)} — ${name}` : "";
 }
 
 function exerciseBlocks(session, history, heading, language, selection = session.snapshot.exercises) {
@@ -497,11 +506,14 @@ function exerciseBlocks(session, history, heading, language, selection = session
     const entry = session.actual.exercises.find(item => item.exerciseId === plan.id) ?? {};
     blocks.push(`${heading} ${exerciseName(plan, language)}`,
       `${t("Planned", "计划", language)} — ${targetText(plan, language, { includeRest: history })}`);
+    const stack = chestStackLine(entry, language);
+    if (stack) blocks.push(stack);
     if (history && plan.reps && plan.reps.min !== plan.reps.max) {
       const side = plan.sideUnit ? t(` per ${plan.sideUnit}`, plan.sideUnit === "arm" ? "／每臂" : "／每腿", language) : "";
       blocks.push(`${t("One-tap rep aim", "一键记录的目标次数", language)} — ${plan.reps.aim}${side}`);
     }
-    const confirmText = value => value === true ? t("Confirmed, except flagged", "已确认，标记项除外", language) : t(missing, "未记录", language);
+    const confirmText = value => value === true ? t("Confirmed, except flagged", "已确认，标记项除外", language)
+      : value === false ? t("No", "否", language) : t(missing, "未记录", language);
     if (plan.kind === "hold") blocks.push(`${t("Form confirmation", "动作确认", language)} — ${confirmText(entry.formConfirmation)}`);
     if (plan.kind === "jumps") blocks.push(`${t("Landing confirmation", "落地确认", language)} — ${confirmText(entry.landingConfirmation)}`);
     const ordinals = new Set([

@@ -4,10 +4,14 @@ import {
   createState, finishSession, pauseSession, removePausedSession, resumeSession,
   SCORE_STANDARD, settlePain, startNamedSession
 } from "./model.js";
-import { listWorkouts } from "./workouts.js";
+import { listWorkouts, removeWorkout } from "./workouts.js";
 import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./workout-ui.js";
 
 import { renderLogger } from "./logger.js";
+import { gymScene } from "./gym-scene.js";
+import { renderGymGuide } from "./gym-guide.js";
+import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
+import { CHEST_STACK_IDS, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
 import {
   completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock
 } from "./format.js";
@@ -16,10 +20,10 @@ import {
   decodeBackup, editSession, encodeBackup, encodeWorkoutTransfer, importWorkoutTransfer, replaceState, resetState
 } from "./records.js";
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
-import { renderHistoricalEditor, renderHistorySets } from "./history.js";
+import { renderHistoricalEditor, renderHistorySets, workoutHistory } from "./history.js";
 import { renderInformation } from "./info.js";
 import { activeLanguage, editionLanguage, isChinese, t } from "./i18n.js";
-import { term } from "./terms.js";
+import { chestStackName, term } from "./terms.js";
 
 const main = document.querySelector("#app");
 const nav = document.querySelector("#navigation");
@@ -28,6 +32,20 @@ const offlineState = document.querySelector("#offline-state");
 const updateNotice = document.querySelector("#update-notice");
 const actionStatus = document.querySelector("#action-status");
 const watchMode = new URLSearchParams(location.search).get("watch") === "1";
+const phone = document.querySelector("#game-phone");
+const phoneContent = document.querySelector("#phone-content");
+const phoneToggle = document.querySelector("#phone-toggle");
+const phoneClose = document.querySelector("#phone-close");
+const worldApp = document.querySelector("#world-app");
+const world = document.querySelector("#gym-world");
+const lobbyCaption = document.querySelector("#lobby-caption");
+let pocketedPage = null;
+let approachMachine;
+let workoutPlace;
+let workoutPose;
+let previewSequence = 0;
+let visibleExerciseId = null;
+let exploredPlace = {roomId: GYM_ROOMS[0].id, stationId: null};
 document.documentElement.dataset.watch = String(watchMode);
 let db;
 let saved;
@@ -62,9 +80,13 @@ function go(next, { preserveScroll = false } = {}) {
   if (next !== "settings") { backupCandidate = null; resetStep = 0; }
   if (next !== "home") removePausedId = null;
   if (view === "builder" && next !== "builder") closeWorkoutEditor();
+  pocketedPage = null;
   view = next;
   show();
-  if (!preserveScroll) window.scrollTo(0, 0);
+  if (!preserveScroll) {
+    phoneContent.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }
 }
 
 function feedback(pattern = 12) {
@@ -77,7 +99,7 @@ function requestDeviceStorage() {
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
-  document.querySelector('meta[name="theme-color"]').content = theme === "light" ? "#f3f5ef" : "#101311";
+  document.querySelector('meta[name="theme-color"]').content = "#202321";
 }
 
 function setStatus(message, failed = false) {
@@ -194,6 +216,33 @@ function sessionName(session) {
   return session.snapshot.workout?.name ?? term(session.day);
 }
 
+function activeWorkoutCard(draft) {
+  const keep = button(t("Keep active workout", "保留当前训练"), () => {
+    confirmation.hidden = true;
+    cancel.hidden = false;
+    cancel.focus();
+  });
+  const cancel = button(t("Cancel workout", "取消训练"), () => {
+    cancel.hidden = true;
+    confirmation.hidden = false;
+    keep.focus();
+  }, "full danger");
+  const confirmation = h("div", {hidden:true},
+    h("p", {}, t("Discard this workout and all sets logged in it?", "丢弃本次训练及已记录的所有组？")),
+    h("div", {className:"buttons"}, keep,
+      button(t("Discard workout", "丢弃训练"), () => save(next => {
+        if (next.draft?.id !== draft.id || next.draft.transferId !== draft.transferId)
+          throw new RangeError(t("This workout is no longer active.", "这次训练已结束。"));
+        next.draft = null;
+      }, {after: () => announce(t("Workout discarded", "已丢弃训练"))}), "danger")));
+  return h("section", {className:"hero card"},
+    h("span", {className:"eyebrow"}, t("In progress", "进行中")),
+    h("h2", {}, sessionName(draft)),
+    h("div", {className:"stack"},
+      button(t("Resume workout", "继续训练"), () => { primeTimerAudio(); go("workout"); }, "primary"),
+      cancel, confirmation, button(t("Stop workout", "停止训练"), () => go("review"))));
+}
+
 function home(state) {
   const openDraft = update => {
     const activeId = state.draft?.id;
@@ -215,16 +264,12 @@ function home(state) {
   const edit = workout => { editWorkoutTemplate(workout); go("builder"); };
   const workouts = listWorkouts(state);
   const paused = [...(state.pausedDrafts ?? [])].sort((a, b) => b.number - a.number);
-  return h("div", {},
+  return h("div", {className:"phone-home"},
     h("h1", {}, t("Workouts", "训练")),
-    state.draft ? h("section", { className: "hero card" },
-      h("span", { className: "eyebrow" }, t("In progress", "进行中")),
-      h("h2", {}, sessionName(state.draft)),
-      button(t("Resume workout", "继续训练"), () => { primeTimerAudio(); go("workout"); }, "primary")) : null,
-    h("section", { className: "workout-choice", "aria-label": t("Workout plans", "训练计划") },
+    state.draft && activeWorkoutCard(state.draft),
+    h("section", { className: "workout-choice" + (!workouts.length ? " empty-plans" : ""), "aria-label": t("Workout plans", "训练计划") },
       h("div", { className: "program-choice" },
-        h("h2", {}, t("Workout plans", "训练计划")),
-        button(t("New workout", "新建训练"), () => edit(), "primary")),
+        h("h2", {}, t("Workout plans", "训练计划")), workouts.length > 0 && h("span", {className:"plan-count"}, String(workouts.length))),
       workouts.length ? h("div", { className: "stack" },
         workouts.map(template => h("article", { className: "template-card" },
           h("div", {}, h("h3", {}, template.name),
@@ -237,8 +282,17 @@ function home(state) {
               t("Start", "开始")),
             h("button", { type: "button",
               "aria-label": t("Edit " + template.name, "编辑" + template.name), onClick: () => edit(template) },
-              t("Edit", "编辑")))))) :
-        h("p", { className: "muted" }, t("Name a workout and add the exercises you want to do.", "为训练命名并添加想做的动作。"))),
+              t("Edit", "编辑")),
+            h("details", {}, h("summary", {}, t("Delete", "删除")),
+              h("p", {}, t(`Delete “${template.name}”? Past workouts stay in History.`, `删除“${template.name}”？以往的训练仍保留在历史中。`)),
+              button(t("Delete template", "删除模板"), () => save(next => removeWorkout(next, template.id)), "danger")))))) :
+        h("div", {className:"phone-empty"},
+          h("div", {className:"plan-illustration", "aria-hidden":"true"},
+            h("div", {className:"notebook"}, h("i", {}), h("i", {}), h("i", {}))),
+          h("h3", {}, t("Your first workout", "你的第一项训练")),
+          h("p", {className:"muted"}, t("Give your plan a name and choose the exercises you want to train.", "为计划命名，并选择想练的动作。"))),
+      button(t("New workout", "新建训练"), () => edit(), "primary full new-plan"),
+      !watchMode && button(t("Explore gym", "探索训练场"), enterGymGuide, "full explore-link")),
     paused.length ? h("section", { className: "workout-choice" }, h("h2", {}, t("Paused workouts", "暂停的训练")),
       h("div", { className: "stack" }, paused.map(draft => h("div", { className: "paused-workout" }, h("button", {
           type: "button", className: "day-card", onClick: () => resume(draft.id),
@@ -338,6 +392,11 @@ function review(state) {
     }
   });
   const missing = reviewMissing(session);
+  const live = session.ui?.liveEffort;
+  const livePlan = live && session.snapshot.exercises.find(item => item.id === live.exerciseId);
+  const unfinished = livePlan && ["active","confirm"].includes(live.phase)
+    ? {exerciseId:livePlan.id, setIndex:livePlan.sets.findIndex(set => set.id === live.setId), phase:live.phase}
+    : unfinishedChestSet(session);
   function finish() {
     save(next => finishSession(next), { after: () => {
       completedSession = session.id;
@@ -348,6 +407,12 @@ function review(state) {
   }
   return h("div", {}, h("h1", {}, t("Review workout", "核对训练记录")),
     h("p", { className: "muted" }, t(`${sessionName(session)} · Session #${session.number}`, `${sessionName(session)} · 第 ${session.number} 次训练`)),
+    unfinished && h("div", {className: "card"}, h("p", {}, unfinished.phase === "confirm"
+      ? t(`Set ${unfinished.setIndex + 1} is waiting to be saved.`, `第 ${unfinished.setIndex + 1} 组尚未保存。`)
+      : t(`Set ${unfinished.setIndex + 1} is still in progress.`, `第 ${unfinished.setIndex + 1} 组仍在进行中。`)),
+      button(t("Return to set", "返回本组"), () => changeDraft(draft => {
+        draft.cursor = {view: "exercise", exerciseId: unfinished.exerciseId, setIndex: unfinished.setIndex};
+      }, {after: () => go("workout")}))),
     missing.length ? h("details", { className: "card warning" },
       h("summary", {}, t("Missing results", "还未填写的项目")), h("ul", {}, missing.map(item => h("li", {}, item)))) : null,
     h("section", { className: "card" },
@@ -375,14 +440,27 @@ function review(state) {
       button(missing.length ? t("Finish with missing data", "保留未填项并结束训练") : t("Finish workout", "结束训练"), finish, "primary")));
 }
 
+let historyFilterId = "";
 function historyList(state) {
-  const ordered = [...state.sessions].sort((a, b) => b.trainingDate.localeCompare(a.trainingDate) || b.number - a.number);
-  return h("div", {}, h("h1", {}, t("History", "历史")),
-    ordered.length ? h("div", { className: "stack" }, ordered.map(session => h("button", {
-      type: "button", className: "day-card", onClick: () => { openSessionId = session.id; go("detail"); }
-    }, h("strong", {}, sessionName(session)), h("span", {}, `#${session.number}`),
-    h("small", {}, [session.snapshot.program?.name, session.trainingDate].filter(Boolean).join(" · ")))))
-      : h("p", { className: "muted" }, t("Finished workouts appear here.", "完成的训练会显示在这里。")));
+  const history = workoutHistory(state, historyFilterId);
+  historyFilterId = history.selectedId;
+  const title = h("h1", {}, t("History", "历史"));
+  if (!history.sessions.length) {
+    return h("div", {}, title, h("p", {className:"muted"}, t("Finished workouts appear here.", "完成的训练会显示在这里。")));
+  }
+  const card = session => h("button", {
+    type: "button", className: "day-card", "data-history-session": session.id,
+    onClick: () => { openSessionId = session.id; go("detail"); }
+  }, h("strong", {}, sessionName(session)), h("span", {}, `#${session.number}`),
+  h("small", {}, [session.snapshot.program?.name, session.trainingDate].filter(Boolean).join(" · ")));
+  const list = h("div", {className:"stack"}, history.sessions.map(card));
+  const select = h("select", {"data-history-filter":"", onChange(event) {
+    historyFilterId = event.currentTarget.value;
+    list.replaceChildren(...workoutHistory(state, historyFilterId).sessions.map(card));
+  }}, h("option", {value:""}, t("All workouts", "全部训练")),
+  history.filters.map(({id, label}) => h("option", {value:id}, label)));
+  select.value = historyFilterId;
+  return h("div", {className:"stack"}, title, field(t("Workout", "训练计划"), select), list);
 }
 
 function showHistoryText(markdown, session) {
@@ -446,7 +524,7 @@ function historyDetail(state) {
     }
     downloadFile(file, file.name);
   };
-  return h("div", {}, button(t("All workouts", "所有训练"), () => go("history")),
+  return h("div", {}, button(t("Back to History", "返回历史"), () => go("history")),
     completedSession === session.id ? h("section", { className: "card hero completion" },
       h("span", { className: "completion-icon", "aria-hidden": "true" }, "✓"),
       h("div", {}, h("h2", {}, t("Workout saved", "训练已保存")), h("p", {}, t("Ready to copy or share.", "现在可以复制或分享。")))) : null,
@@ -489,6 +567,14 @@ function selectSetting(value, options, onChange) {
 }
 
 function settings(state) {
+  const defaultStack = selectSetting(state.settings.chestStackId ?? "", [
+    ["", t("Use workout setup", "使用计划设置")],
+    ...CHEST_STACK_IDS.map(id => [id, chestStackName(id)])
+  ], value => save(next => {
+    if (value) next.settings.chestStackId = value;
+    else delete next.settings.chestStackId;
+  }, {refresh: false}));
+  defaultStack.setAttribute("data-default-chest-stack", "");
   const standard = h("select", { onChange: event => {
     const value = event.target.value || null;
     save(next => { next.settings.selectedScoreStandard = value; }, { refresh: false });
@@ -501,7 +587,8 @@ function settings(state) {
         value => save(next => { next.settings.theme = value; }, { refresh: false, after: () => applyTheme(value) }))),
       field(t("Default weight unit", "默认重量单位"), selectSetting(state.settings.loadUnit ?? "kg",
         [["kg", t("Kilograms (kg)", "公斤（kg）")], ["lb", t("Pounds (lb)", "磅（lb）")]],
-        value => save(next => { next.settings.loadUnit = value; }, { refresh: false })))),
+        value => save(next => { next.settings.loadUnit = value; }, { refresh: false }))),
+      field(t("Chest press for future workouts", "下次训练使用的推胸机"), defaultStack)),
     h("section", { className: "card" }, h("h2", {}, t("Fitness tests", "体能测试")),
       field(t("Optional score standard", "参考评分标准（可选）"), standard),
       button(t("View scoring tables", "查看评分表"), () => go("info"))),
@@ -590,6 +677,54 @@ function transferPanel() {
     notice));
 }
 
+function explore(place) {
+  exploredPlace = place;
+  show();
+  main.querySelector("[data-place-title]")?.focus({preventScroll: true});
+}
+
+function enterGymGuide() {
+  if (view !== "lobby") pocketedPage = view;
+  view = "lobby";
+  explore(exploredPlace);
+}
+
+function arrangeGym(surface) {
+  const inPhone = surface === "phone";
+  const inWorld = !watchMode && !inPhone;
+  if (!watchMode && (surface === "lobby") !== (location.hash === "#gym")) {
+    const url = new URL(location.href);
+    url.hash = surface === "lobby" ? "gym" : "";
+    window.history.replaceState(window.history.state, "", url);
+  }
+  document.body.dataset.surface = surface;
+  phone.hidden = inWorld;
+  worldApp.hidden = !inWorld;
+  const host = inWorld ? worldApp : phoneContent;
+  if (main.parentElement !== host) host.append(main);
+  phoneToggle.hidden = !inWorld;
+  phoneToggle.setAttribute("aria-label", t("Open phone", "打开手机"));
+  phoneToggle.replaceChildren(h("i", {className:"phone-icon", "aria-hidden":"true"}), h("span", {}, t("Phone", "手机")));
+  phoneClose.setAttribute("aria-label", t("Close phone", "收起手机"));
+  phoneClose.title = t("Put phone away", "收起手机");
+  phoneClose.hidden = watchMode;
+  lobbyCaption.hidden = watchMode || surface !== "phone";
+  lobbyCaption.textContent = t("Gym floor", "训练场");
+  const visibleWorld = !watchMode && surface !== "station";
+  world.hidden = !visibleWorld;
+  if (visibleWorld) {
+    const touring = surface === "lobby";
+    const place = touring || inPhone ? exploredPlace :
+      {roomId: workoutPlace?.room ?? GYM_ROOMS[0].id, stationId: workoutPlace?.id ?? null};
+    const closeUp = Boolean(place.stationId) && (touring || surface === "log");
+    const options = {exerciseId:null, motionCue:null, inclinePct:null, phase:"ready", ...place,
+      ...(surface === "log" ? workoutPose : {}), view: inPhone ? "lobby" : closeUp ? "station" : "floor",
+      inspect: true, highlight: !inPhone && Boolean(place.stationId)};
+    if (world.firstElementChild) world.firstElementChild.updateScene(options);
+    else world.append(gymScene(options));
+  } else world.replaceChildren();
+}
+
 function show() {
   const state = saved.state;
   applyLanguage(state.settings.language);
@@ -597,7 +732,14 @@ function show() {
   if (!state.draft) stopWatchingTimer();
   else if (view !== "workout") watchTimer(state.draft.timer, () => {});
   if (!state.draft && ["workout", "review"].includes(view)) view = "home";
+  approachMachine = null;
+  workoutPlace = null;
+  workoutPose = null;
   const pages = {
+    lobby: () => renderGymGuide(state, exploredPlace, explore, (exerciseId, play) => {
+      exploredPlace = {...exploredPlace, exerciseId, motionCue: play ? ++previewSequence : null};
+      arrangeGym("lobby");
+    }),
     home, history: historyList, detail: historyDetail, edit: historyEditor, settings, review,
     progress: renderProgress, info: renderInformation,
     builder: () => renderWorkoutEditor(state, { save, refresh: show, back: () => go("home") }),
@@ -612,24 +754,56 @@ function show() {
       };
       return h("div", {}, renderLogger(state.draft, {
         update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg",
-        compact: watchMode, copyExercise
+        selectChestStack(exerciseId, profileId, onSaved) {
+          const draftId = state.draft.id;
+          return save(next => {
+            if (next.draft?.id === draftId) chooseChestStack(next, exerciseId, profileId);
+          }, {refresh: false, after() {
+            if (saved.state.draft?.id === draftId) onSaved(saved.state.draft);
+          }});
+        },
+        compact: watchMode, copyExercise,
+        onFloor(place, approach) { workoutPlace = place; approachMachine = approach; },
+        onStation(place, pose) {
+          workoutPlace = place;
+          workoutPose = pose;
+        },
+        previewIncline(inclinePct) {
+          if (workoutPlace?.id !== "treadmill" || view !== "workout") return;
+          world.firstElementChild?.updateScene({inclinePct});
+        },
+        lookAtRoom(roomId) {
+          workoutPlace = {room: roomId, id: null};
+          arrangeGym("floor");
+        }
       }), fallback);
     }
   };
-  main.replaceChildren(pages[view](state));
+  const page = pages[view](state);
+  const surface = view === "lobby" ? "lobby" : view !== "workout" || watchMode ? "phone" :
+    page.querySelector(".chest-station") ? "station" : page.querySelector("[data-gym-floor]") ? "floor" : "log";
+  arrangeGym(surface);
+  main.replaceChildren(page);
+  const exerciseId = view === "workout" ? state.draft?.cursor?.exerciseId : null;
+  if (surface === "log" && exerciseId && exerciseId !== visibleExerciseId && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    page.animate([{opacity: .65, transform: "translateY(8px)"}, {opacity: 1, transform: "translateY(0)"}],
+      {duration: 220, easing: "ease-out"});
+  }
+  visibleExerciseId = exerciseId;
   nav.replaceChildren(...[
     ["home", t("Home", "首页"), "⌂"], ["workout", t("Workout", "训练"), "▶"], ["history", t("History", "历史"), "≡"],
     ["progress", t("Progress", "进度"), "↗"], ["info", t("Info", "参考"), "ⓘ"], ["settings", t("Settings", "设置"), "⚙"]
-  ].filter(([page]) => (!watchMode || ["home", "workout", "history"].includes(page)) && (page !== "workout" || state.draft)).map(([page, label, icon]) => h("button", {
+  ].filter(([page]) => (!watchMode || ["home", "workout", "history"].includes(page)) && (page !== "workout" || watchMode && state.draft)).map(([page, label, icon]) => h("button", {
     type: "button", "aria-current": view === page ||
       (page === "history" && ["detail", "edit"].includes(view)) || (page === "workout" && view === "review") ? "page" : null,
     onClick: () => { if (page === "workout") primeTimerAudio(); go(page); }
-  }, h("span", { className: "nav-icon", "aria-hidden": "true" }, icon), label)));
+  }, h("span", { className: "nav-icon nav-" + page, "aria-hidden": "true" }, icon), label)));
   renderUpdate();
 }
 
 function canReload() {
-  return !["workout", "review", "edit", "builder"].includes(view);
+  return !saved?.state.draft && !["workout", "review", "edit", "builder"].includes(view) &&
+    !["builder", "edit"].includes(pocketedPage);
 }
 
 function renderUpdate() {
@@ -688,7 +862,45 @@ try {
       saved = await readState(db);
     }
   }
-  if (saved.state.draft) view = "workout";
+  if (!watchMode && location.hash === "#gym") view = "lobby";
+  else if (saved.state.draft) view = "workout";
+  window.addEventListener("hashchange", () => {
+    if (watchMode) return;
+    if (location.hash === "#gym") enterGymGuide();
+    else if (view === "lobby") go(pocketedPage ?? (saved.state.draft ? "workout" : "home"));
+  });
+  phoneToggle.addEventListener("click", () => {
+    const destination = pocketedPage ?? "home";
+    go(destination);
+    phoneClose.focus({preventScroll:true});
+  });
+  phoneClose.addEventListener("click", () => {
+    pocketedPage = view;
+    view = saved.state.draft ? "workout" : "lobby";
+    show();
+    phoneToggle.focus({preventScroll:true});
+  });
+  world.addEventListener("gym-machine", event => {
+    const station = GYM_STATIONS.find(item => item.id === event.detail?.stationId);
+    if (!station) return;
+    if (view === "lobby") {
+      explore({roomId: station.room, stationId: station.id});
+      return;
+    }
+    if (view === "workout" && approachMachine) {
+      primeTimerAudio();
+      if (!approachMachine(station)) announce(t("This station is outside your workout.", "这台器械不在本次训练中。"));
+    } else if (view === "workout" && station.id === workoutPlace?.id &&
+               world.firstElementChild?.dataset.cameraMoving !== "true") {
+      const panel = main.querySelector("[data-live-station]");
+      const action = {ready:"start", active:"finish"}[panel?.dataset.livePhase];
+      if (action) panel.querySelector(`[data-live-action="${action}"]`)?.click();
+    }
+  });
+  const clock = document.querySelector(".phone-time");
+  const tick = () => { clock.textContent = new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}); };
+  tick();
+  setInterval(tick, 30000);
   document.querySelector(".wordmark").addEventListener("click", event => {
     event.preventDefault();
     go("home");

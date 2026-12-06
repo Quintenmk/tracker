@@ -167,6 +167,7 @@ const terms = new Map(Object.entries({
   "per hand": "每只手",
   "barbell total": "杠铃总重",
   "machine setting": "器械设定重量",
+  "added plates": "所加杠铃片",
   "cable stack": "绳索配重片",
   "single dumbbell": "单只哑铃",
   "assistance": "辅助重量",
@@ -266,6 +267,8 @@ const terms = new Map(Object.entries({
   "At least one finished session did not meet the interval or pain check.": "至少一次已完成的训练未通过间歇跑或疼痛检查。",
   "a form break was flagged": "有动作变形记录",
   "the exercise-end form confirmation was unanswered": "未确认该动作结束时的动作质量",
+  "the clean-form confirmation was answered No": "训练者在动作标准确认项选择了“否”",
+  "the landing confirmation was answered No": "训练者在落地质量确认项选择了“否”",
   "the exercise-end landing confirmation was unanswered": "未确认该动作结束时的落地质量",
   "the sets used mixed loads": "各组使用的负重不同",
   "No +1 s because the exercise-end form confirmation was unanswered.": "未确认该动作结束时的动作质量，本次不增加 1 秒。",
@@ -321,4 +324,16 @@ function translated(value) {
 
 export function term(value, language = activeLanguage()) {
   return typeof value === "string" && isChinese(language) ? translated(value) : value;
+}
+
+const chestStackNames = {
+  reference: ["Pictured stack · 200 lb / 91 kg", "参考配重 · 200 磅 / 91 公斤"],
+  "versa-standard": ["Matrix Versa VS-S13 · Standard", "Matrix Versa VS-S13 · 标准配重"],
+  "versa-heavy": ["Matrix Versa VS-S13 · Heavy", "Matrix Versa VS-S13 · 加重配重"],
+  manual: ["Manual entry", "手动输入"],
+  "custom-step": ["Workout weight step", "训练计划重量增量"]
+};
+
+export function chestStackName(id, language = activeLanguage()) {
+  return chestStackNames[id]?.[isChinese(language) ? 1 : 0] ?? "";
 }

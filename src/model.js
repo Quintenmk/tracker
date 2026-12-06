@@ -3,6 +3,7 @@ import {
   listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
 } from "./programs.js";
 import { namedWorkoutSnapshot, workoutById } from "./workouts.js";
+import { isChestPress, snapshotChestStack } from "./chest-press.js";
 
 const PLAN_VERSION = "2026-12-04";
 const WORKOUTS = PROGRAM_DAYS;
@@ -215,6 +216,9 @@ export function startNamedSession(state, workoutId, now = new Date()) {
 }
 
 function openDraft(state, day, snapshot, planVersion, now) {
+  for (const exercise of snapshot.exercises.filter(isChestPress)) {
+    exercise.chestStack = snapshotChestStack(exercise, state.settings.chestStackId);
+  }
   const number = state.nextSessionNumber++;
   state.draft = {
     id: `session-${number}`, number, day, trainingDate: localDate(now), startedAt: now.toISOString(),
@@ -288,7 +292,8 @@ function classifyStrength(session, id) {
     const qualifiedHold = numeric(plan.target.value) && sets.some(heldTarget);
     const blocked = qualifiedHold && !passed && (
       missing >= 0 ? blockedSet(sets[missing], missing) : failed ? "a form break was flagged"
-        : entry?.formConfirmation !== true ? "the exercise-end form confirmation was unanswered" : null
+        : entry?.formConfirmation === false ? "the clean-form confirmation was answered No"
+          : entry?.formConfirmation == null ? "the exercise-end form confirmation was unanswered" : null
     );
     return {passed, failed, blocked};
   }
@@ -305,7 +310,8 @@ function classifyStrength(session, id) {
     const blocked = sets.some(exact) && !passed && !unstable && (
       flags.length ? `set ${flags[0].ordinal}, jump ${flags[0].jump} was flagged ${flags[0].kind}`
         : missing >= 0 ? blockedSet(sets[missing], missing)
-        : "the exercise-end landing confirmation was unanswered"
+        : entry?.landingConfirmation === false ? "the landing confirmation was answered No"
+          : "the exercise-end landing confirmation was unanswered"
     );
     return {passed, unstable, blocked};
   }
@@ -903,6 +909,12 @@ export function finishSession(state, now = new Date()) {
   const session = state.draft;
   if (!session) return null;
   session.close = buildSessionClose(state, session);
+  if (session.ui) {
+    delete session.ui.endedExercises;
+    delete session.ui.chestPress;
+    delete session.ui.liveEffort;
+    if (!Object.keys(session.ui).length) delete session.ui;
+  }
   session.status = "finished";
   session.finishedAt = now.toISOString();
   state.sessions.push(session);

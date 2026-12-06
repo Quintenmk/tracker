@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
+import { liveKind, liveResultDiffers } from "./live-effort.js";
 import {
-  blockFields, blockResultDiffers, effortName, exerciseName, isMeasuredBlock, recordedSamples, setLine, targetText, testVenueChoices
+  blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, setLine, targetText, testVenueChoices
 } from "./format.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -11,6 +12,39 @@ const statuses = [
   ["modified", "Modified", "已调整"], ["skipped", "Skipped", "已跳过"]
 ];
 const field = (label, control) => h("label", { className: "field" }, label, control);
+
+export function workoutHistory(state, selectedId = "", language = activeLanguage()) {
+  const sessions = [...state.sessions].sort((a, b) => b.trainingDate.localeCompare(a.trainingDate) || b.number - a.number);
+  const templates = new Map((state.workouts ?? []).map(workout => [workout.id, workout]));
+  const groups = new Map();
+  for (const session of sessions) {
+    const snapshot = session.snapshot.workout;
+    const id = snapshot?.id ?? "legacy";
+    let group = groups.get(id);
+    if (!group) {
+      const current = templates.get(id);
+      group = {id, name: current?.name ?? snapshot?.name ?? t("Earlier workouts", "早期训练", language),
+        archived: !!current?.archived, firstNumber: session.number, sessions: []};
+      groups.set(id, group);
+    }
+    group.sessions.push(session);
+    group.firstNumber = Math.min(group.firstNumber, session.number);
+    if (snapshot && snapshot.name !== group.name) group.formerName ??= snapshot.name;
+  }
+  const names = new Map();
+  for (const group of groups.values()) names.set(group.name, (names.get(group.name) ?? 0) + 1);
+  const filters = [...groups.values()].map(group => {
+    const details = [group.name];
+    if (group.formerName) details.push(t(`formerly ${group.formerName}`, `原名${group.formerName}`, language));
+    if (group.archived) details.push(t("Archived", "已归档", language));
+    if (names.get(group.name) > 1 || group.name === t("All workouts", "全部训练", language)) {
+      details.push(t(`from session #${group.firstNumber}`, `始于第 ${group.firstNumber} 次训练`, language));
+    }
+    return {id: group.id, label: details.join(" · ")};
+  });
+  const selected = groups.get(selectedId);
+  return {filters, selectedId: selected?.id ?? "", sessions: selected?.sessions ?? sessions};
+}
 
 function options(choices, selected) {
   const control = h("select", {}, choices.map(([value, name]) => h("option", { value }, name)));
@@ -109,8 +143,10 @@ export function renderHistorySets(session) {
   return h("section", { className: "history-set-list" }, h("h2", {}, heading),
     session.snapshot.exercises.map(plan => {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
+      const stack = chestStackLine(entry);
       return h("article", {className: "card"}, h("h3", {}, exerciseName(plan)),
         h("p", {className: "muted"}, targetText(plan)),
+        stack && h("p", {className: "muted"}, stack),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>
           h("div", {className: "history-set-row"},
             h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
@@ -240,7 +276,9 @@ function setEditor(session, plan, row) {
     const targetValue = plan.target?.value;
     if (load && (load.changed() || variantChanged)) {
       const variant = session.snapshot.variables.find(value => value.id === pick.variableId);
-      updated.load = load.value(variant?.basis ?? before.load?.basis ?? plan.target?.basis);
+      const priorBasis = variantChanged ? null : before.load?.basis;
+      updated.load = load.value(priorBasis ?? variant?.basis ?? plan.target?.basis);
+      delete updated.chestPin;
     }
     for (const side of sides) {
       if (!side.load.changed() && !side.reps.changed()) continue;
@@ -250,7 +288,8 @@ function setEditor(session, plan, row) {
     }
     const loadDiffers = value => value?.value != null && targetValue != null
       && (value.value !== targetValue || value.unit !== targetUnit);
-    if ((timed && blockResultDiffers(plan, updated)) || updated.exercise !== plan.name || loadDiffers(updated.load) ||
+    if ((liveKind(plan) && liveResultDiffers(plan, updated)) || (timed && blockResultDiffers(plan, updated)) ||
+      updated.exercise !== plan.name || loadDiffers(updated.load) ||
       sides.some(side => loadDiffers(updated.sides?.[side.side]?.load))
       || (targetValue != null && ((updated.assistanceKg != null && updated.assistanceKg !== targetValue)
         || (updated.heightCm != null && updated.heightCm !== targetValue)))) updated.status = "modified";

@@ -1,6 +1,8 @@
 import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 import { validateStoredWorkout } from "./workouts.js";
+import { CHEST_STACK_IDS, isChestPress, snapshotChestStack, validChestDrafts, validChestPin, validChestStack } from "./chest-press.js";
+import { validLiveEffort } from "./live-effort.js";
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
@@ -135,7 +137,7 @@ function liftEntry(set) {
     && metrics(set, ["holdS", "loweringS", "assistanceKg", "heightCm", "restS",
       "distanceM", "elapsedS", "speedKmh", "inclinePct", "distanceCm"], ["reps", "qualifyingReps", "strictReps"])
     && (set.reps == null || set.qualifyingReps == null || set.qualifyingReps <= set.reps)
-    && flags(set, ["formBreakFlag", "userModified", "valid"])
+    && flags(set, ["formBreakFlag", "userModified", "valid", "stoppedEarly"])
     && optional(set.venue, string)
     && optional(set.timing, observationWindow) && optional(set.restWindow, observationWindow)
     && optional(set.landingFlags, entries => Array.isArray(entries) && entries.every(flag =>
@@ -151,9 +153,14 @@ function actualExercises(entries, exercises) {
   for (const entry of entries) {
     const plan = exercises.find(exercise => exercise.id === entry.exerciseId);
     requireRecord(plan, "recorded exercise reference");
+    requireRecord(optional(entry.chestStack, profile => validChestStack(profile, plan)), "chest press equipment selection");
     records(entry.sets, liftEntry, "set values or units");
     requireRecord(unique(entry.sets.map(set => set.ordinal)), "set positions");
     for (const set of entry.sets) {
+      if (set.chestPin !== undefined) {
+        const profile = entry.chestStack ?? plan.chestStack ?? snapshotChestStack(plan);
+        requireRecord(isChestPress(plan) && validChestPin(set.chestPin, profile, set.load), "recorded chest press pin");
+      }
       if (set.ordinal <= plan.setCount) {
         requireRecord(plan.sets.some(item => item.id === set.plannedSetId && item.ordinal === set.ordinal), "planned set reference");
       } else requireRecord(!plan.sets.some(item => item.id === set.plannedSetId), "extra set reference");
@@ -225,6 +232,7 @@ function validateSnapshot(snapshot, program, rules, catalogue, workout) {
     && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => ids.has(id))
     && optional(plan.target, target => load(target, ["kg", "cm", "s"]))
     && optional(plan.instruction, string) && optional(plan.loadStepKg, positive)
+    && optional(plan.chestStack, profile => validChestStack(profile, plan))
     && optional(plan.metrics, fields => Array.isArray(fields) && unique(fields)
       && fields.every(field => ACTIVITY_METRICS.includes(field)))
     && optional(plan.testKind, kind => TEST_UNITS.has(kind))
@@ -322,6 +330,8 @@ function validateSession(session, sessions, status, programs, customRules, catal
   const rules = workout ? namedSnapshotRules(session.snapshot, catalogue) : program ? customRules : VARIABLES;
   validateSnapshot(session.snapshot, program, rules, catalogue, workout);
   actualMeasurements(session.actual, session.snapshot);
+  requireRecord(validChestDrafts(session), "chest press station draft");
+  requireRecord(validLiveEffort(session), "live station draft");
   records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
     && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
     && entry.changes.every(change => object(change) && text(change.path)), "historical edit audit");
@@ -407,6 +417,7 @@ function validateState(state) {
     && [1, 2, 3].includes(state.settings.pullUpPhase) && optional(state.settings.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(state.settings.theme, theme => ["dark", "light"].includes(theme))
     && optional(state.settings.loadUnit, unit => ["kg", "lb"].includes(unit))
+    && optional(state.settings.chestStackId, id => CHEST_STACK_IDS.includes(id))
     && optional(state.settings.language, language => ["en", "zh-CN"].includes(language))
     && optional(state.settings.onboardingComplete, bool)
     && ["flat-bench", "chest-press"].includes(state.settings.variants.chest)
