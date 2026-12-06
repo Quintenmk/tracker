@@ -1,8 +1,13 @@
 import { h } from "./dom.js";
 import { setLine, targetText } from "./format.js";
+import { activeLanguage, isChinese, t } from "./i18n.js";
+import { term } from "./terms.js";
 
-const missing = "Not recorded";
-const statuses = [["not-recorded", missing], ["completed", "Completed"], ["modified", "Modified"], ["skipped", "Skipped"]];
+const missing = () => t("Not recorded", "未记录");
+const statuses = [
+  ["not-recorded", "Not recorded", "未记录"], ["completed", "Completed", "已完成"],
+  ["modified", "Modified", "已调整"], ["skipped", "Skipped", "已跳过"]
+];
 const field = (label, control) => h("label", { className: "field" }, label, control);
 
 function options(choices, selected) {
@@ -19,14 +24,20 @@ function rowsFor(plan, entry) {
   }));
 }
 
-function auditValue(value, present = true) {
-  if (!present || value == null) return missing;
-  if (typeof value !== "object") return String(value);
-  if (Array.isArray(value)) return value.length ? value.map(item => auditValue(item)).join(", ") : "None";
-  if ("value" in value && "unit" in value) {
-    return value.value == null ? missing : [value.value, value.unit, value.basis].filter(item => item != null).join(" ");
+function auditValue(value, present = true, fieldKey) {
+  if (!present || value == null) return missing();
+  if (typeof value === "boolean") return t(String(value), value ? "是" : "否");
+  if (typeof value !== "object") {
+    if (typeof value === "string" && ["exercise", "equipment", "unit", "basis", "method", "status", "kind", "venue"].includes(fieldKey)) {
+      return term(value);
+    }
+    return String(value);
   }
-  return Object.entries(value).map(([field, item]) => `${auditField(field)} ${auditValue(item)}`).join(", ");
+  if (Array.isArray(value)) return value.length ? value.map(item => auditValue(item)).join(", ") : t("None", "无");
+  if ("value" in value && "unit" in value) {
+    return value.value == null ? missing() : [value.value, term(value.unit), term(value.basis)].filter(item => item != null).join(" ");
+  }
+  return Object.entries(value).map(([key, item]) => `${auditField(key)} ${auditValue(item, true, key)}`).join(", ");
 }
 
 function auditField(field) {
@@ -35,7 +46,25 @@ function auditField(field) {
     assistanceKg: "Assistance (kg)", heightCm: "Height (cm)", qualifyingReps: "Clean reps",
     value: "Amount", exercise: "Exercise", status: "Status", notes: "Notes", reason: "Reason", method: "Entry method",
   };
-  return labels[field] ?? field.replace(/([a-z])([A-Z])/g, "$1 $2");
+  const chinese = {
+    run: "跑步", exercises: "训练动作", sets: "组", segments: "分段", status: "状态", equipment: "器械",
+    ordinal: "序号", plannedSetId: "计划组别", plannedSegmentId: "计划分段", method: "记录方式",
+    effort: "训练强度", bodyweightKg: "体重（公斤）", pain: "疼痛", reported: "已报告", location: "部位",
+    onset: "开始时间", relatedItem: "相关活动", tests: "测试", venue: "场地", valid: "有效",
+    reps: "次数", holdS: "保持时长（秒）", loweringS: "下放时间（秒）", load: "重量", unit: "单位",
+    assistanceKg: "辅助重量（公斤）", heightCm: "高度（厘米）", qualifyingReps: "动作标准的次数",
+    value: "数值", exercise: "动作", notes: "备注", reason: "原因", basis: "计重方式",
+    left: "左侧", right: "右侧", sides: "两侧", formBreakFlag: "动作变形", formConfirmation: "动作确认",
+    landingFlags: "落地标记", landingConfirmation: "落地确认", distanceM: "距离（米）",
+    elapsedS: "用时（秒）", durationS: "时长（秒）", inclinePct: "坡度（%）", speedKmh: "跑速（公里/小时）",
+    stopped: "停下或暂停", slowed: "减速", heldRails: "扶扶手", attemptedAsPrescribed: "按计划开始",
+    strictReps: "严格动作次数", distanceCm: "距离（厘米）", replacement: "替代训练", activity: "活动",
+    kind: "类型", scope: "范围", covers: "涵盖分段", stability: "稳定性", jump: "跳跃",
+    confirmed: "已确认", asPlannedConfirmation: "按计划完成的确认", plannedSegmentIds: "计划分段列表",
+    negatives: "离心训练", formClean: "动作标准", exerciseId: "动作编号",
+  };
+  const fallback = field.replace(/([a-z])([A-Z])/g, "$1 $2");
+  return t(labels[field] ?? fallback, chinese[field] ?? fallback);
 }
 
 function auditPath(session, revision, path) {
@@ -43,40 +72,41 @@ function auditPath(session, revision, path) {
   if (category !== "actual" || section !== "exercises") return path.split(".").slice(1).map(auditField).join(" · ");
   const plan = session.snapshot.exercises[Number(exerciseIndex)];
   if (!plan) return path;
-  if (collection !== "sets") return [plan.name, auditField(collection ?? "exercise")].join(" · ");
+  if (collection !== "sets") return [term(plan.name), auditField(collection ?? "exercise")].join(" · ");
   const currentActual = session.revision === revision ? session.actual
     : session.revisions?.find(entry => entry.revision === revision)?.actual;
   const previousActual = session.revisions?.find(entry => entry.revision === revision - 1)?.actual;
   const lookup = (actual) => actual?.exercises.find(entry => entry.exerciseId === plan.id)?.sets[Number(setIndex)];
   const ordinal = lookup(currentActual)?.ordinal ?? lookup(previousActual)?.ordinal ?? Number(setIndex) + 1;
-  return [plan.name, `Set ${ordinal}`, ...tail.map(auditField)].join(" · ");
+  return [term(plan.name), t(`Set ${ordinal}`, `第 ${ordinal} 组`), ...tail.map(auditField)].join(" · ");
 }
 
 function renderAudit(session) {
   if (!session.editHistory?.length) return null;
-  const format = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
-  return h("section", { className: "card" }, h("h3", {}, "Edit history"),
+  const format = new Intl.DateTimeFormat(isChinese() ? activeLanguage() : undefined, {dateStyle: "medium", timeStyle: "short"});
+  return h("section", { className: "card" }, h("h3", {}, t("Edit history", "修改记录")),
     [...session.editHistory].reverse().map(edit => {
       const at = edit.editedAt ?? edit.at;
       return h("details", {},
-        h("summary", {}, `Revision ${edit.revision} · `, h("time", {dateTime: at}, format.format(new Date(at)))),
+        h("summary", {}, t(`Revision ${edit.revision} · `, `修订版 ${edit.revision} · `), h("time", {dateTime: at}, format.format(new Date(at)))),
         edit.reason ? h("p", {}, edit.reason) : null,
         h("ul", {}, edit.changes.map(change => h("li", {},
           h("strong", {}, auditPath(session, edit.revision, change.path)),
-          h("p", {}, `Before: ${auditValue(change.before, change.hadValue)}`),
-          h("p", {}, `After: ${auditValue(change.after, change.hasValue)}`)))));
+          h("p", {}, t("Before: ", "修改前："), auditValue(change.before, change.hadValue, change.path.split(".").at(-1))),
+          h("p", {}, t("After: ", "修改后："), auditValue(change.after, change.hasValue, change.path.split(".").at(-1)))))));
     }));
 }
 
 export function renderHistorySets(session) {
-  return h("section", { className: "history-set-list" }, h("h2", {}, "Planned and actual sets"),
+  return h("section", { className: "history-set-list" }, h("h2", {}, t("Planned and actual sets", "计划与实际完成")),
     session.snapshot.exercises.map(plan => {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
-      return h("article", {className: "card"}, h("h3", {}, plan.name),
+      return h("article", {className: "card"}, h("h3", {}, term(plan.name)),
         h("p", {className: "muted"}, targetText(plan)),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>
           h("div", {className: "history-set-row"},
-            h("div", {}, h("strong", {}, `Set ${ordinal}`), " · ", slot ? targetText({...plan, setCount: 1}) : "Extra set"),
+            h("div", {}, h("strong", {}, t(`Set ${ordinal}`, `第 ${ordinal} 组`)), " · ",
+              slot ? targetText({...plan, setCount: 1}) : t("Extra set", "额外组")),
             h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true))))));
     }),
     renderAudit(session));
@@ -89,12 +119,12 @@ function numberField(label, initial, whole = false) {
     value: () => input.value === "" ? null : input.valueAsNumber};
 }
 
-function loadFields(label, prior, knownUnit) {
+function loadFields(label, unitLabel, prior, knownUnit) {
   const value = numberField(label, prior?.value);
   const initialUnit = prior?.unit ?? knownUnit ?? "kg";
-  const unit = options([["kg", "kg"], ["lb", "lb"]], initialUnit);
+  const unit = options([["kg", term("kg")], ["lb", term("lb")]], initialUnit);
   return {
-    view: h("div", {className: "entry-fields"}, value.view, field(`${label} unit`, unit)),
+    view: h("div", {className: "entry-fields"}, value.view, field(unitLabel, unit)),
     changed: () => value.changed() || unit.value !== initialUnit,
     setUnit(next) { unit.value = next ?? "kg"; },
     clear() { value.input.value = ""; },
@@ -107,7 +137,7 @@ function setEditor(session, plan, row) {
   const {ordinal, result, slot} = row;
   const before = result ?? {};
   const startStatus = statuses.some(([status]) => status === before.status) ? before.status : "not-recorded";
-  const status = options(statuses, startStatus);
+  const status = options(statuses.map(([value, english, chinese]) => [value, t(english, chinese)]), startStatus);
   let statusPicked = false;
   status.addEventListener("change", () => { statusPicked = true; });
   const note = h("input", {type: "text", value: before.reason ?? ""});
@@ -115,28 +145,29 @@ function setEditor(session, plan, row) {
   if (before.exercise && !variants.some(variant => variant.name === before.exercise)) {
     variants.push({name: before.exercise, equipment: before.equipment, variableId: null});
   }
-  const exercise = options(variants.map(variant => [variant.name, variant.name]), before.exercise ?? plan.name);
+  const exercise = options(variants.map(variant => [variant.name, term(variant.name)]), before.exercise ?? plan.name);
   const chosen = () => variants.find(variant => variant.name === exercise.value);
   const measures = new Map();
   const metric = (key, label, whole = false) => measures.set(key, numberField(label, before[key], whole));
   const level = plan.kind;
   if (level === "hold") {
-    metric("holdS", "Actual hold (s)");
-    if (plan.id === "flexed-hang" || before.loweringS != null) metric("loweringS", "Actual lowering time (s)");
-  } else if (level !== "sided") metric("reps", "Actual reps", true);
+    metric("holdS", t("Actual hold (s)", "实际保持时长（秒）"));
+    if (plan.id === "flexed-hang" || before.loweringS != null) metric("loweringS", t("Actual lowering time (s)", "实际下放时间（秒）"));
+  } else if (level !== "sided") metric("reps", t("Actual reps", "实际次数"), true);
   if (level === "assisted" && before.load == null) {
-    metric("assistanceKg", "Actual assistance (kg)");
-    metric("qualifyingReps", "Clean reps at target lowering time", true);
-    metric("loweringS", "Actual lowering time (s)");
+    metric("assistanceKg", t("Actual assistance (kg)", "实际辅助重量（公斤）"));
+    metric("qualifyingReps", t("Clean reps at target lowering time", "按计划速度下放且动作标准的次数"), true);
+    metric("loweringS", t("Actual lowering time (s)", "实际下放时间（秒）"));
   }
-  if (level === "jumps") metric("heightCm", "Actual box height (cm)");
+  if (level === "jumps") metric("heightCm", t("Actual box height (cm)", "实际跳箱高度（厘米）"));
   const weighted = level == null && (plan.target || before.load) || level === "assisted" && before.load;
-  const load = weighted ? loadFields("Actual load", before.load, "kg") : null;
+  const load = weighted ? loadFields(t("Actual load", "实际重量"), t("Actual load unit", "实际重量单位"), before.load, "kg") : null;
   const sides = level === "sided" ? ["left", "right"].map(side => {
     const previous = before.sides?.[side];
     const name = side === "left" ? "Left" : "Right";
-    return {side, previous, load: loadFields(`${name} load`, previous?.load, "kg"),
-      reps: numberField(`${name} reps`, previous?.reps, true)};
+    const sideName = side === "left" ? "左侧" : "右侧";
+    return {side, previous, load: loadFields(t(`${name} load`, `${sideName}重量`), t(`${name} load unit`, `${sideName}重量单位`), previous?.load, "kg"),
+      reps: numberField(t(`${name} reps`, `${sideName}次数`), previous?.reps, true)};
   }) : [];
   function markStarted() {
     if (!statusPicked && ["not-recorded", "skipped"].includes(status.value)) status.value = "completed";
@@ -151,14 +182,14 @@ function setEditor(session, plan, row) {
     status.value = exercise.value === plan.name ? "completed" : "modified";
   });
   const view = h("details", {},
-    h("summary", {}, `Edit set ${ordinal}`),
-    h("p", {className: "muted"}, `Original target — ${slot ? targetText({...plan, setCount: 1}) : "Extra set"}`),
-    field("Set status", status),
-    variants.length > 1 ? field("Exercise performed", exercise) : null,
+    h("summary", {}, t(`Edit set ${ordinal}`, `编辑第 ${ordinal} 组`)),
+    h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${slot ? targetText({...plan, setCount: 1}) : t("Extra set", "额外组")}`),
+    field(t("Set status", "本组状态"), status),
+    variants.length > 1 ? field(t("Exercise performed", "实际动作"), exercise) : null,
     [...measures.values()].map(item => item.view),
     load?.view,
-    sides.map(({side, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? "Left" : "Right"), load.view, reps.view)),
-    field("Set reason or note", note));
+    sides.map(({side, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? t("Left", "左侧") : t("Right", "右侧")), load.view, reps.view)),
+    field(t("Set reason or note", "本组的原因或备注"), note));
   function read() {
     const variantChanged = exercise.value !== (before.exercise ?? plan.name);
     const statusChanged = status.value !== startStatus;
@@ -230,12 +261,12 @@ export function renderHistoricalEditor(session, { save, cancel }) {
     if (notes.value !== (edited.notes ?? "")) edited.notes = notes.value.trim() || null;
     save(structuredClone(edited), reason.value.trim());
   }},
-  h("h1", {}, "Edit workout"),
-  h("p", {className: "muted"}, `${session.day} · ${session.trainingDate} · Session #${session.number}`),
-  exercises.map(({plan, editors}) => h("section", {className: "card"}, h("h2", {}, plan.name),
-    h("p", {className: "muted"}, `Original target — ${targetText(plan)}`), editors.map(editor => editor.view))),
-  h("section", {className: "card"}, field("Session notes", notes), field("Reason for edit (optional)", reason)),
+  h("h1", {}, t("Edit workout", "编辑训练")),
+  h("p", {className: "muted"}, `${term(session.day)} · ${session.trainingDate} · ${t(`Session #${session.number}`, `第 ${session.number} 次训练`)}`),
+  exercises.map(({plan, editors}) => h("section", {className: "card"}, h("h2", {}, term(plan.name)),
+    h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${targetText(plan)}`), editors.map(editor => editor.view))),
+  h("section", {className: "card"}, field(t("Session notes", "训练备注"), notes), field(t("Reason for edit (optional)", "修改原因（选填）"), reason)),
   h("div", {className: "buttons"},
-    h("button", {type: "button", onClick: cancel}, "Cancel edit"),
-    h("button", {type: "submit", className: "primary"}, "Save historical edit")));
+    h("button", {type: "button", onClick: cancel}, t("Cancel edit", "取消编辑")),
+    h("button", {type: "submit", className: "primary"}, t("Save historical edit", "保存修改"))));
 }

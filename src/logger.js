@@ -1,6 +1,9 @@
 import { h } from "./dom.js";
 import { setLine } from "./format.js";
 import { exerciseInstruction } from "./model.js";
+import { t } from "./i18n.js";
+import { term } from "./terms.js";
+import { translatedCue, translatedInstruction } from "./exercise-zh.js";
 import {
   adjustTimer, clearSetRest, clockText, intervalCountdownSeconds, primeTimerAudio, remainingSeconds,
   skipTimer, startSetRest, startTimer, watchTimer
@@ -40,23 +43,27 @@ function timerLogger(session, actions) {
       watchTimer(null, () => {});
       return;
     }
-    const titles = { rest: "Rest", interval: "Interval", "warm-up": "Warm-up", recovery: "Recovery walk", "cool-down": "Cool-down" };
+    const titles = {
+      rest: ["Rest timer", "组间休息计时"], interval: ["Interval timer", "间歇跑计时"],
+      "warm-up": ["Warm-up timer", "热身计时"], recovery: ["Recovery walk timer", "恢复步行计时"],
+      "cool-down": ["Cool-down timer", "放松计时"]
+    };
     const time = h("span", { className: "target-number", role: "timer", "aria-live": "off" });
     const status = h("span", { className: "muted", role: "status" });
     const change = seconds => update(draft => { draft.timer = adjustTimer(draft.timer, seconds); });
     const controls = h("div", { className: "button-row" },
-      button("−15 s", () => change(-15), { "aria-label": "Subtract 15 seconds" }),
-      button("+15 s", () => change(15), { "aria-label": "Add 15 seconds" }),
-      button("Skip timer", () => update(draft => { draft.timer = skipTimer(draft.timer); })));
-    const close = button("Dismiss timer", () => update(draft => { delete draft.timer; }));
+      button(t("−15 s", "−15 秒"), () => change(-15), { "aria-label": t("Subtract 15 seconds", "减少 15 秒") }),
+      button(t("+15 s", "+15 秒"), () => change(15), { "aria-label": t("Add 15 seconds", "增加 15 秒") }),
+      button(t("Skip timer", "跳过计时"), () => update(draft => { draft.timer = skipTimer(draft.timer); })));
+    const close = button(t("Dismiss timer", "关闭计时器"), () => update(draft => { delete draft.timer; }));
     mount.replaceChildren(h("aside", { className: "card timer-card" },
       h("div", { className: "timer-title" },
-        h("h3", {}, titles[timer.kind] + " timer"), status),
+        h("h3", {}, t(...titles[timer.kind])), status),
       time,
-      h("p", { className: "muted" }, "Planned countdown " + clockText(timer.plannedSeconds)),
+      h("p", { className: "muted" }, t("Planned countdown ", "计划倒计时 ") + clockText(timer.plannedSeconds)),
       controls, close));
     watchTimer(timer, seconds => {
-      const state = timer.skippedAt != null ? "Skipped" : seconds > 0 ? "" : "Ready";
+      const state = timer.skippedAt != null ? t("Skipped", "已跳过") : seconds > 0 ? "" : t("Ready", "计时结束");
       if (status.textContent !== state) status.textContent = state;
       const reading = clockText(seconds);
       if (time.textContent !== reading) time.textContent = reading;
@@ -74,7 +81,7 @@ function timerChanged(next, current) {
 }
 
 function measured(raw, integer = false) {
-  const normal = String(raw ?? "").trim().replace(",", ".");
+  const normal = String(raw ?? "").trim().normalize("NFKC").replace(",", ".");
   if (!/^\d+(?:\.\d+)?$/.test(normal)) return null;
   const number = Number(normal);
   return Number.isFinite(number) && (!integer || Number.isInteger(number)) ? number : null;
@@ -106,7 +113,7 @@ function numberField(session, actions, key, label, initial, set, options = {}) {
 }
 
 function truthField(label, value, change) {
-  const items = [["", "Not recorded"], ["yes", "Yes"], ["no", "No"]];
+  const items = [["", t("Not recorded", "未记录")], ["yes", t("Yes", "是")], ["no", t("No", "否")]];
   const selected = value == null ? "" : value ? "yes" : "no";
   return h("label", { className: "field" }, label,
     h("select", {
@@ -132,11 +139,11 @@ function clearInputs(session, key) {
 
 function segmentName(plan) {
   switch (plan.kind) {
-    case "warm-up": return "Warm-up";
-    case "recovery": return "Recovery " + plan.ordinal;
-    case "cool-down": return "Cool-down";
-    case "interval": return "Interval " + plan.ordinal;
-    default: return plan.name ?? "1000 m test";
+    case "warm-up": return t("Warm-up", "热身");
+    case "recovery": return t("Recovery " + plan.ordinal, "第 " + plan.ordinal + " 次恢复步行");
+    case "cool-down": return t("Cool-down", "放松");
+    case "interval": return t("Interval " + plan.ordinal, "第 " + plan.ordinal + " 组间歇跑");
+    default: return plan.name ? term(plan.name) : t("1000 m test", "1000 米测试");
   }
 }
 
@@ -144,8 +151,10 @@ const asPlannedIds = run => run.asPlannedConfirmation?.plannedSegmentIds ?? [];
 const segmentResult = (run, id) => run.segments.find(actual => actual.plannedSegmentId === id);
 const isAuxiliary = plan => ["warm-up", "recovery", "cool-down"].includes(plan.kind);
 const statusNames = {
-  completed: "Completed", modified: "Modified", skipped: "Skipped", partial: "Partial", missing: "Not recorded"
+  completed: ["Completed", "已完成"], modified: ["Modified", "已调整"],
+  skipped: ["Skipped", "已跳过"], partial: ["Partial", "部分完成"], missing: ["Not recorded", "未记录"]
 };
+const statusName = status => t(...(statusNames[status] ?? statusNames.missing));
 
 function runStatus(session) {
   const run = session.actual.run;
@@ -220,28 +229,29 @@ function confirmAuxiliary(session) {
 
 function runTarget(plan) {
   switch (plan.kind) {
-    case "warm-up": return "5 min easy jog at 8–9 km/h";
-    case "recovery": return "2 min walk at about 5 km/h";
-    case "cool-down": return "3–5 min walk";
+    case "warm-up": return t("5 min easy jog at 8–9 km/h", "以 8–9 公里/小时轻松慢跑 5 分钟");
+    case "recovery": return t("2 min walk at about 5 km/h", "以约 5 公里/小时步行 2 分钟");
+    case "cool-down": return t("3–5 min walk", "步行放松 3–5 分钟");
     case "interval": {
-      const speed = plan.speedKmh == null ? "Speed not set" : plan.speedKmh + " km/h";
-      return plan.distanceM + " m · " + speed + " · " + plan.inclinePct + "% incline";
+      const speed = plan.speedKmh == null ? t("Speed not set", "速度未设置") : plan.speedKmh + " " + term("km/h");
+      return plan.distanceM + " " + term("m") + " · " + speed + " · " +
+        t(plan.inclinePct + "% incline", "坡度 " + plan.inclinePct + "%");
     }
-    default: return "1000 m time trial";
+    default: return t("1000 m time trial", "1000 米计时测试");
   }
 }
 
 const intervalEvents = [
-  ["stopped", "Stopped or paused"],
-  ["slowed", "Slowed down"],
-  ["heldRails", "Held the rails"]
+  ["stopped", "Stopped or paused", "停下或暂停"],
+  ["slowed", "Slowed down", "降低了速度"],
+  ["heldRails", "Held the rails", "扶了扶手"]
 ];
 
 function intervalChoices(actual, save) {
   const choices = [
-    ["", "Not recorded"],
-    ["planned", "Tried the planned pace"],
-    ["different", "Chose a different pace"]
+    ["", t("Not recorded", "未记录")],
+    ["planned", t("Tried the planned pace", "尝试按计划速度跑")],
+    ["different", t("Chose a different pace", "选择了不同的速度")]
   ];
   const intent = actual.attemptedAsPrescribed == null ? "" : actual.attemptedAsPrescribed ? "planned" : "different";
   const values = Object.fromEntries(intervalEvents.map(([key]) => [key, actual[key] ?? null]));
@@ -250,7 +260,8 @@ function intervalChoices(actual, save) {
     paint();
     save({ [key]: value });
   }
-  const items = intervalEvents.map(([key, label]) => {
+  const items = intervalEvents.map(([key, english, chinese]) => {
+    const label = t(english, chinese);
     const statusId = "interval-status-" + key;
     const state = h("small", { id: statusId, className: "muted" });
     const control = h("input", {
@@ -266,12 +277,13 @@ function intervalChoices(actual, save) {
     for (const { key, control, state } of items) {
       const value = values[key];
       control.checked = value === true;
-      state.textContent = value == null ? "Not recorded" : value ? "Recorded" : "Did not happen";
+      state.textContent = value == null ? t("Not recorded", "未记录") :
+        value ? t("Recorded", "已记录") : t("Did not happen", "未发生");
     }
   }
   paint();
   return [
-    h("label", { className: "field" }, "How did you start?",
+    h("label", { className: "field" }, t("How did you start?", "你是按什么速度开始的？"),
       h("select", {
         onChange(event) {
           const value = event.currentTarget.value;
@@ -279,20 +291,21 @@ function intervalChoices(actual, save) {
         }
       }, choices.map(([value, name]) => h("option", { value, selected: value === intent }, name)))),
     h("fieldset", { className: "interval-events" },
-      h("legend", {}, "What happened?"),
-      h("p", { className: "muted" }, "Choose all that apply. Leave anything you did not observe unrecorded."),
+      h("legend", {}, t("What happened?", "实际发生了什么？")),
+      h("p", { className: "muted" }, t("Choose all that apply. Leave anything you did not observe unrecorded.",
+        "可多选。不确定的情况请留空。")),
       items.map(item => item.row),
-      button("None of these happened", () => {
+      button(t("None of these happened", "以上情况均未发生"), () => {
         for (const [key] of intervalEvents) values[key] = false;
         paint();
         save({ ...values });
       }),
       h("details", {},
-        h("summary", {}, "Record an individual answer"),
-        intervalEvents.map(([key, label]) => h("div", { className: "button-row" },
-          h("span", {}, label),
-          button("No", () => choose(key, false), { "aria-label": label + ": no" }),
-          button("Unknown", () => choose(key, null), { "aria-label": label + ": unknown" })))))
+        h("summary", {}, t("Record an individual answer", "逐项填写")),
+        intervalEvents.map(([key, english, chinese]) => h("div", { className: "button-row" },
+          h("span", {}, t(english, chinese)),
+          button(t("No", "未发生"), () => choose(key, false), { "aria-label": t(english + ": no", chinese + "：未发生") }),
+          button(t("Unknown", "不确定"), () => choose(key, null), { "aria-label": t(english + ": unknown", chinese + "：不确定") })))))
   ];
 }
 
@@ -316,13 +329,13 @@ function segmentEditor(session, actions, plan) {
   const field = (name, label) =>
     numberField(session, actions, key + "/" + name, label, actual[name],
       (draft, value) => write(draft, { [name]: value }));
-  const reason = input(session, actions, key + "/reason", "Reason or note", actual.reason, (draft, value) => {
+  const reason = input(session, actions, key + "/reason", t("Reason or note", "原因或备注"), actual.reason, (draft, value) => {
     const stored = segmentResult(draft.actual.run, plan.id);
     if (stored) saveSegment(draft, plan, { ...stored, reason: value.trim() });
     else write(draft, { reason: value.trim() });
   });
   const getReason = draft => draft.inputs?.[key + "/reason"]?.trim();
-  const name = segmentName(plan).toLowerCase();
+  const name = segmentName(plan);
   const closeEditor = draft => { delete draft.cursor?.runEditor; };
   const skip = draft => {
     const reason = getReason(draft);
@@ -331,41 +344,44 @@ function segmentEditor(session, actions, plan) {
     closeEditor(draft);
   };
   const removal = h("details", {},
-    h("summary", {}, "Remove or skip this entry"),
-    h("p", { className: "muted" }, "Only replace or clear an entry if the recorded result is wrong."),
+    h("summary", {}, t("Remove or skip this entry", "删除或跳过此项记录")),
+    h("p", { className: "muted" }, t("Only replace or clear an entry if the recorded result is wrong.",
+      "只有记录有误时，才需要替换或清除。")),
     h("div", { className: "button-row" },
-      actual.status !== "skipped" && button(found ? "Replace result with skipped" : "Skip " + name,
+      actual.status !== "skipped" && button(found ? t("Replace result with skipped", "改为已跳过") :
+        t("Skip " + name.toLowerCase(), "跳过" + name),
         () => actions.update(skip)),
-      found && button("Clear " + name + " entry", () => actions.update(draft => {
+      found && button(t("Clear " + name.toLowerCase() + " entry", "清除" + name + "的记录"), () => actions.update(draft => {
         clearInputs(draft, key);
         draft.actual.run.segments = draft.actual.run.segments.filter(segment => segment.plannedSegmentId !== plan.id);
         runStatus(draft);
         closeEditor(draft);
       }))));
   const actionsGroup = h("div", { className: "button-row" },
-    button("Done editing", () => actions.update(closeEditor), { className: "button-primary" }));
+    button(t("Done editing", "完成编辑"), () => actions.update(closeEditor), { className: "button-primary" }));
   if (actual.status === "skipped") return h("div", { className: "entry-fields" }, reason, actionsGroup, removal);
 
   const editChoices = interval ? intervalChoices(actual,
     values => actions.update(draft => write(draft, values), { refresh: false })) : [];
   const test = plan.kind === "test";
   const measurements = [
-    !aux && field("distanceM", "Actual distance (m)"),
-    !interval && field(test ? "elapsedS" : "durationS", "Actual time (s)"),
-    test && h("label", { className: "field" }, "Test venue",
+    !aux && field("distanceM", t("Actual distance (m)", "实际距离（米）")),
+    !interval && field(test ? "elapsedS" : "durationS", t("Actual time (s)", "实际用时（秒）")),
+    test && h("label", { className: "field" }, t("Test venue", "测试场地"),
       h("select", {
         onChange: event => {
           const value = event.currentTarget.value;
           actions.update(draft => write(draft, { venue: value || null }), { refresh: false });
         }
-      }, [["", "Choose venue"], ["treadmill", "Treadmill"], ["track", "Track"]].map(([value, name]) =>
+      }, [["", t("Choose venue", "选择场地")], ["treadmill", t("Treadmill", "跑步机")],
+        ["track", t("Track", "跑道")]].map(([value, name]) =>
         h("option", { value, selected: value === (actual.venue ?? "") }, name)))),
-    (aux || interval) && field("speedKmh", "Actual speed (km/h)"),
-    field("inclinePct", "Actual incline (%)")
+    (aux || interval) && field("speedKmh", t("Actual speed (km/h)", "实际速度（公里/小时）")),
+    field("inclinePct", t("Actual incline (%)", "实际坡度（%）"))
   ];
   return h("div", { className: "entry-fields" },
     editChoices,
-    interval ? h("details", {}, h("summary", {}, "Add measurements"), measurements) : measurements,
+    interval ? h("details", {}, h("summary", {}, t("Add measurements", "填写实测数据")), measurements) : measurements,
     reason, actionsGroup, removal);
 }
 
@@ -374,7 +390,8 @@ function stateChip(state, type) {
 }
 
 function logIntervalButton(actions, plan) {
-  return button(segmentName(plan) + " as planned", () => actions.update(draft => logInterval(draft, plan)),
+  const name = segmentName(plan);
+  return button(t(name + " as planned", "按计划完成" + name), () => actions.update(draft => logInterval(draft, plan)),
     { className: "button-primary" });
 }
 
@@ -382,10 +399,9 @@ function segmentState(run, plan) {
   const actual = segmentResult(run, plan.id);
   const confirmed = asPlannedIds(run).includes(plan.id);
   const replaced = run.replacement?.covers.includes(plan.id);
-  const state = replaced ? "Replaced" : confirmed ? "As planned" :
-    statusNames[actual?.status] ?? "Not recorded";
+  const state = replaced ? t("Replaced", "已替换") : confirmed ? t("As planned", "按计划完成") : statusName(actual?.status);
   const type = replaced ? "modified" : confirmed ? "completed" : actual?.status ?? "missing";
-  return { state, type };
+  return { state, type, replaced };
 }
 
 function openSegment(actions, plan) {
@@ -400,45 +416,50 @@ function openSegment(actions, plan) {
 
 function segmentList(session, actions, plans) {
   return plans.map(plan => {
-    const { state, type } = segmentState(session.actual.run, plan);
+    const { state, type, replaced } = segmentState(session.actual.run, plan);
     const label = segmentName(plan);
-    const canTime = isAuxiliary(plan) && state !== "Replaced" && type !== "skipped";
+    const canTime = isAuxiliary(plan) && !replaced && type !== "skipped";
     return h("div", { className: "run-segment" },
       h("div", { className: "meta-row" }, h("h4", {}, label), stateChip(state, type)),
       h("p", { className: "muted" }, runTarget(plan)),
       h("div", { className: "button-row" },
-        button("Edit " + label.toLowerCase(), () => openSegment(actions, plan)),
-        canTime && button("Start " + label.toLowerCase() + " timer",
-        () => actions.update(draft => startRunTimer(draft, plan)),
+        button(t("Edit " + label.toLowerCase(), "编辑" + label), () => openSegment(actions, plan)),
+        canTime && button(t("Start " + label.toLowerCase() + " timer", "开始" + label + "计时"),
+          () => actions.update(draft => startRunTimer(draft, plan)),
           { disabled: session.timer?.key === plan.id && remainingSeconds(session.timer) > 0 })));
   });
 }
 
 function runHero(actions, current, total) {
-  if (!current) return h("p", {}, "All intervals or tests have a result.");
+  if (!current) return h("p", {}, t("All intervals or tests have a result.", "所有间歇跑或测试均已记录。"));
   const interval = current.kind === "interval";
-  const speed = current.speedKmh == null ? "Speed not set" : current.speedKmh + " km/h";
+  const speed = current.speedKmh == null ? t("Speed not set", "速度未设置") : current.speedKmh + " " + term("km/h");
+  const distance = current.distanceM + " " + term("m");
   return h("div", { className: "target-display card" },
-    h("p", { className: "muted" }, interval ? "Interval " + current.ordinal + " of " + total : "Time trial"),
-    h("strong", { className: "target-number" }, interval ? speed : current.distanceM + " m"),
-    h("p", {}, interval ? current.distanceM + " m · " + current.inclinePct + "% incline" : "Track or treadmill"),
+    h("p", { className: "muted" }, interval
+      ? t("Interval " + current.ordinal + " of " + total, "间歇跑第 " + current.ordinal + " 组，共 " + total + " 组")
+      : t("Time trial", "计时测试")),
+    h("strong", { className: "target-number" }, interval ? speed : distance),
+    h("p", {}, interval ? distance + " · " + t(current.inclinePct + "% incline", "坡度 " + current.inclinePct + "%")
+      : t("Track or treadmill", "跑道或跑步机")),
     h("div", { className: "thumb-actions" },
       interval && current.speedKmh > 0 && logIntervalButton(actions, current),
-      button(interval && current.speedKmh > 0 ? "Change result" : interval ? "Log interval result" : "Log test result",
+      button(interval && current.speedKmh > 0 ? t("Change result", "填写不同结果") :
+        interval ? t("Log interval result", "记录间歇跑结果") : t("Log test result", "记录测试结果"),
         () => openSegment(actions, current))),
     interval && current.speedKmh > 0 &&
-      button("Start interval timer", () => actions.update(draft => startRunTimer(draft, current))));
+      button(t("Start interval timer", "开始间歇跑计时"), () => actions.update(draft => startRunTimer(draft, current))));
 }
 
 function focusedRunEditor(session, actions, plan) {
-  const { state, type } = segmentState(session.actual.run, plan);
+  const { state, type, replaced } = segmentState(session.actual.run, plan);
   return h("article", { className: "card run-segment" },
     h("div", { className: "meta-row" },
-      h("h3", { id: "run-change-title", tabIndex: -1 }, segmentName(plan) + " result"),
+      h("h3", { id: "run-change-title", tabIndex: -1 }, segmentName(plan) + t(" result", "结果")),
       stateChip(state, type)),
-    h("p", { className: "muted" }, "Planned · " + runTarget(plan)),
-    state === "Replaced" && h("p", { className: "muted" },
-      "A separate result removes this segment from the replacement run."),
+    h("p", { className: "muted" }, t("Planned · ", "计划 · ") + runTarget(plan)),
+    replaced && h("p", { className: "muted" }, t("A separate result removes this segment from the replacement run.",
+      "单独填写结果后，此段将不再计入替代跑步。")),
     segmentEditor(session, actions, plan));
 }
 
@@ -451,8 +472,9 @@ function renderReplacement(session, actions) {
   if (!actual && !available.length) return null;
   if (!actual) {
     return h("div", { className: "card" },
-      h("p", {}, "For shin, knee or calf pain, the plan gives 20 min easy at 9–10 km/h."),
-      button("Replace remaining intervals", () => actions.update(draft => {
+      h("p", {}, t("For shin, knee or calf pain, the plan gives 20 min easy at 9–10 km/h.",
+        "如果小腿前侧、膝部或小腿肚疼痛，计划安排以 9–10 公里/小时轻松跑 20 分钟。")),
+      button(t("Replace remaining intervals", "替换剩余间歇跑"), () => actions.update(draft => {
         const latestRun = draft.actual.run;
         const covers = draft.snapshot.run.segments
           .filter(plan => (plan.kind === "interval" || plan.kind === "recovery") && isUnrecorded(latestRun, plan))
@@ -469,16 +491,17 @@ function renderReplacement(session, actions) {
   const numeric = (name, label) => numberField(session, actions, "replacement/" + name,
     label, actual[name], change(name));
   return h("div", { className: "card entry-fields" },
-    h("h3", {}, "Replacement run"),
-    h("p", { className: "muted" }, "Replaces " + actual.covers.map(id =>
-      segmentName(session.snapshot.run.segments.find(plan => plan.id === id))).join(", ")),
-    input(session, actions, "replacement/activity", "Replacement activity", actual.activity, change("activity")),
-    numeric("durationS", "Replacement time (s)"),
-    numeric("speedKmh", "Replacement speed (km/h)"),
-    numeric("inclinePct", "Replacement incline (%)"),
-    numeric("distanceM", "Replacement distance (m)"),
-    input(session, actions, "replacement/reason", "Replacement reason", actual.reason, change("reason")),
-    button("Clear replacement", () => actions.update(draft => {
+    h("h3", {}, t("Replacement run", "替代跑步")),
+    h("p", { className: "muted" }, t("Replaces ", "替换") + actual.covers.map(id =>
+      segmentName(session.snapshot.run.segments.find(plan => plan.id === id))).join(t(", ", "、"))),
+    input(session, actions, "replacement/activity", t("Replacement activity", "替代活动"),
+      actual.activity === "Easy treadmill run" ? term(actual.activity) : actual.activity, change("activity")),
+    numeric("durationS", t("Replacement time (s)", "替代活动用时（秒）")),
+    numeric("speedKmh", t("Replacement speed (km/h)", "替代活动速度（公里/小时）")),
+    numeric("inclinePct", t("Replacement incline (%)", "替代活动坡度（%）")),
+    numeric("distanceM", t("Replacement distance (m)", "替代活动距离（米）")),
+    input(session, actions, "replacement/reason", t("Replacement reason", "替换原因"), actual.reason, change("reason")),
+    button(t("Clear replacement", "清除替代记录"), () => actions.update(draft => {
       delete draft.actual.run.replacement;
       clearInputs(draft, "replacement");
       runStatus(draft);
@@ -512,12 +535,12 @@ function renderRun(session, actions) {
   const skipped = run.scope === "whole-run";
   const started = !!(run.segments.length || confirmed.length || run.replacement);
   if (skipped) {
-    return h("section", { className: "card" }, h("h2", {}, "Run"),
-      h("p", {}, "Whole run skipped"),
-      input(session, actions, "skip-run/reason", "Skip reason", run.reason, (draft, value) => {
+    return h("section", { className: "card" }, h("h2", {}, t("Run", "跑步")),
+      h("p", {}, t("Whole run skipped", "已跳过整段跑步")),
+      input(session, actions, "skip-run/reason", t("Skip reason", "跳过原因"), run.reason, (draft, value) => {
         draft.actual.run.reason = value.trim();
       }),
-      button("Resume run logging", () => actions.update(draft => {
+      button(t("Resume run logging", "继续记录跑步"), () => actions.update(draft => {
         clearInputs(draft, "skip-run");
         draft.actual.run = { status: "missing", segments: [] };
       })));
@@ -530,29 +553,32 @@ function renderRun(session, actions) {
   const unconfirmed = auxiliary.filter(unfinished);
   const warmup = unconfirmed.find(plan => plan.kind === "warm-up");
   return h("section", { className: "logger-stack" },
-    h("h2", {}, "Run"),
+    h("h2", {}, t("Run", "跑步")),
     editing ? focusedRunEditor(session, actions, editing) : runHero(actions, current, work.length),
     h("div", { className: "button-row" },
-      (!started && warmup) && button("Start warm-up timer", () => actions.update(draft => startRunTimer(draft, warmup)),
+      (!started && warmup) && button(t("Start warm-up timer", "开始热身计时"), () => actions.update(draft => startRunTimer(draft, warmup)),
         { disabled: session.timer?.key === warmup.id && remainingSeconds(session.timer) > 0 }),
-      plans.some(unfinished) && button(started ? "Skip remaining run segments" : "Skip run",
+      plans.some(unfinished) && button(started ? t("Skip remaining run segments", "跳过剩余跑步环节") : t("Skip run", "跳过跑步"),
         () => actions.update(skipRun))),
     h("details", { className: "card", open: !!run.replacement },
-      h("summary", {}, "Change the run or add a skip reason"),
+      h("summary", {}, t("Change the run or add a skip reason", "调整跑步或填写跳过原因")),
       renderReplacement(session, actions),
-      input(session, actions, "skip-run/reason", "Skip reason (optional)", run.reason, () => {})),
+      input(session, actions, "skip-run/reason", t("Skip reason (optional)", "跳过原因（可选）"), run.reason, () => {})),
     others.length > 0 && h("details", { className: "card" },
-      h("summary", {}, work.some(plan => plan.kind === "interval") ? "Other intervals" : "Time trial"),
+      h("summary", {}, work.some(plan => plan.kind === "interval")
+        ? t("Other intervals", "其他间歇跑") : t("Time trial", "计时测试")),
       segmentList(session, actions, others)),
-    session.snapshot.run.cue && h("p", { className: "muted" }, session.snapshot.run.cue),
+    session.snapshot.run.cue && h("p", { className: "muted" }, translatedCue(session.snapshot.run.cue)),
     h("article", { className: "card" },
-      h("h3", {}, "Warm-up, recoveries and cool-down"),
+      h("h3", {}, t("Warm-up, recoveries and cool-down", "热身、恢复步行和放松")),
       unconfirmed.length > 0 && h("p", { className: "muted" },
-        "Confirm these only after you’ve done them: " + unconfirmed.map(segmentName).join(", ") + "."),
-      button("Confirm warm-up, recoveries and cool-down",
+        t("Confirm these only after you’ve done them: ", "请在完成后再确认：") +
+        unconfirmed.map(segmentName).join(t(", ", "、")) + t(".", "。")),
+      button(t("Confirm warm-up, recoveries and cool-down", "确认热身、恢复步行和放松"),
         () => actions.update(confirmAuxiliary), { disabled: !unconfirmed.length }),
-      confirmed.length > 0 && h("p", {}, confirmed.length + " confirmed as planned."),
-      h("details", {}, h("summary", {}, "Timers and individual segments"),
+      confirmed.length > 0 && h("p", {}, t(confirmed.length + " confirmed as planned.",
+        "已确认 " + confirmed.length + " 个环节按计划完成。")),
+      h("details", {}, h("summary", {}, t("Timers and individual segments", "计时器和单独环节")),
         segmentList(session, actions, auxiliary.filter(plan => plan !== editing)))));
 }
 
@@ -620,23 +646,27 @@ function asPlanned(exercise) {
   return { ...entry, reps, ...(exercise.target ? { load: targetLoad(exercise, target) } : {}) };
 }
 
-function exerciseTarget(exercise) {
-  const rest = exercise.restS;
-  const duration = rest ? " · " + (rest.min === rest.max ? rest.min + " s rest" :
-    rest.min + "–" + rest.max + " s rest · timer starts at " + rest.min + " s") : "";
+function exerciseTarget(exercise, showRest = true) {
+  const rest = showRest ? exercise.restS : null;
+  const duration = rest ? " · " + (rest.min === rest.max ? t(rest.min + " s rest", "休息 " + rest.min + " 秒") :
+    t(rest.min + "–" + rest.max + " s rest · timer starts at " + rest.min + " s",
+      "休息 " + rest.min + "–" + rest.max + " 秒 · 从 " + rest.min + " 秒开始倒计时")) : "";
   const target = exercise.target?.value;
-  if (exercise.kind === "hold") return (target == null ? "Hold target not set" : target + " s hold") + duration;
+  if (exercise.kind === "hold") {
+    return (target == null ? t("Hold target not set", "未设置悬垂时长") : t(target + " s hold", "悬垂 " + target + " 秒")) + duration;
+  }
   if (exercise.kind === "negatives") {
     const range = exercise.timeRangeS;
-    return exerciseReps(exercise) + " reps · " + range.min + "–" + range.max +
-      " s lowering · aim " + range.aim + " s" + duration;
+    return t(exerciseReps(exercise) + " reps · " + range.min + "–" + range.max + " s lowering · aim " + range.aim + " s",
+      exerciseReps(exercise) + " 次 · 用 " + range.min + "–" + range.max + " 秒下降 · 目标 " + range.aim + " 秒") + duration;
   }
-  if (!exercise.reps) return "Max strict reps" + duration;
+  if (!exercise.reps) return t("Max strict reps", "尽可能多做标准动作") + duration;
   const { min, max, aim } = exercise.reps;
-  const repText = min === max ? min + " reps" : min + "–" + max + " reps · aim " + aim;
+  const repText = min === max ? t(min + " reps", min + " 次") :
+    t(min + "–" + max + " reps · aim " + aim, min + "–" + max + " 次 · 目标 " + aim + " 次");
   const loadText = exercise.target ?
-    target == null ? " · Load target not set" : " · " + target + " " + exercise.target.unit +
-      (exercise.target.basis ? " " + exercise.target.basis : "") : "";
+    target == null ? t(" · Load target not set", " · 未设置目标重量") : " · " + target + " " + term(exercise.target.unit) +
+      (exercise.target.basis ? " " + term(exercise.target.basis) : "") : "";
   return repText + loadText + duration;
 }
 
@@ -686,13 +716,13 @@ function changeSetVariant(session, exercise, set, name) {
 function variantField(session, actions, exercise, set, actual) {
   if (!exercise.alternatives?.length || actual.status === "skipped") return null;
   const options = [exercise, ...exercise.alternatives];
-  return h("label", { className: "field" }, "Exercise performed",
+  return h("label", { className: "field" }, t("Exercise performed", "实际完成的动作"),
     h("select", {
       onChange(event) {
         const name = event.currentTarget.value;
         actions.update(draft => changeSetVariant(draft, exercise, set, name));
       }
-    }, options.map(({ name }) => h("option", { value: name, selected: name === (actual.exercise ?? exercise.name) }, name))));
+    }, options.map(({ name }) => h("option", { value: name, selected: name === (actual.exercise ?? exercise.name) }, term(name)))));
 }
 
 function actualLoad(session, exercise, record, value, unit) {
@@ -703,14 +733,15 @@ function actualLoad(session, exercise, record, value, unit) {
   };
 }
 
-function loadFields(session, actions, exercise, set, actual, side) {
+function loadEntry(session, actions, exercise, set, actual, side, simple = false) {
   const current = side ? actual.sides?.[side]?.load : actual.load;
   const name = side ? side + "/load" : "load";
   const key = "set/" + set.id + "/" + name;
   const unitKey = key + "/unit";
   const unit = session.inputs?.[unitKey] ?? current?.unit ??
     (actions.preferredLoadUnit === "lb" ? "lb" : "kg");
-  const label = side === "left" ? "Left load" : side === "right" ? "Right load" : "Actual load";
+  const label = simple ? t("Weight", "重量") : side === "left" ? t("Left load", "左侧重量") :
+    side === "right" ? t("Right load", "右侧重量") : t("Actual load", "实际重量");
   const assign = (draft, record, value, selectedUnit) => {
     const load = actualLoad(draft, exercise, record, value, selectedUnit);
     if (side) {
@@ -719,27 +750,34 @@ function loadFields(session, actions, exercise, set, actual, side) {
     } else record.load = load;
   };
   const replacingUnit = current?.value != null && unit !== current.unit;
-  return h("div", { className: "field-grid load-fields" },
-    numberField(session, actions, key, label + " (" + unit + ")", replacingUnit ? null : current?.value, (draft, value) => {
-      if (value == null && replacingUnit) return;
-      editSet(draft, exercise, set, record => {
-        assign(draft, record, value, draft.inputs?.[unitKey] ?? unit);
-        return record;
-      });
-    }),
-    h("label", { className: "field" }, label + " unit",
-      h("select", {
-        onChange(event) {
-          const chosen = event.currentTarget.value;
-          actions.update(draft => {
-            const raw = draft.inputs ??= {};
-            raw[unitKey] = chosen;
-            delete raw[key];
-          });
-        }
-      }, ["kg", "lb"].map(value => h("option", { value, selected: value === unit }, value)))),
-    replacingUnit && h("p", { className: "muted" },
-      "Recorded " + current.value + " " + current.unit + ". Enter a load in " + unit + " to replace it."));
+  const field = numberField(session, actions, key, label + t(" (" + unit + ")", "（" + term(unit) + "）"),
+    replacingUnit ? null : current?.value, (draft, value) => {
+    if (value == null && replacingUnit) return;
+    editSet(draft, exercise, set, record => {
+      assign(draft, record, value, draft.inputs?.[unitKey] ?? unit);
+      return record;
+    });
+  });
+  const unitSelect = h("label", { className: "field" }, label + t(" unit", "单位"),
+    h("select", {
+      onChange(event) {
+        const chosen = event.currentTarget.value;
+        actions.update(draft => {
+          const raw = draft.inputs ??= {};
+          raw[unitKey] = chosen;
+          delete raw[key];
+        });
+      }
+    }, ["kg", "lb"].map(value => h("option", { value, selected: value === unit }, term(value)))));
+  const hint = replacingUnit && h("p", { className: "muted" },
+      t("Recorded " + current.value + " " + current.unit + ". Enter a load in " + unit + " to replace it.",
+        "已记录 " + current.value + " " + term(current.unit) + "。要替换，请以" + term(unit) + "为单位输入重量。"));
+  return { field, unitSelect, hint };
+}
+
+function loadFields(session, actions, exercise, set, actual, side) {
+  const { field, unitSelect, hint } = loadEntry(session, actions, exercise, set, actual, side);
+  return h("div", { className: "field-grid load-fields" }, field, unitSelect, hint);
 }
 
 function editNumber(session, actions, exercise, set, name, label, value, apply = (record, data) => {
@@ -754,14 +792,16 @@ function editNumber(session, actions, exercise, set, name, label, value, apply =
   }, options);
 }
 
-function repField(session, actions, exercise, set, actual) {
+function repField(session, actions, exercise, set, actual, label = t("Actual reps", "实际次数")) {
   const minimum = Math.max(actual.qualifyingReps ?? 0, ...(actual.landingFlags ?? []).map(flag => flag.jump));
   return [
-    editNumber(session, actions, exercise, set, "reps", "Actual reps", actual.reps, undefined,
+    editNumber(session, actions, exercise, set, "reps", label, actual.reps, undefined,
       { integer: true, min: minimum > 0 ? minimum : null }),
     minimum > 0 && h("p", { className: "hint" }, exercise.kind === "jumps"
-      ? `Jump ${minimum} already has a landing flag. Clear that flag before entering fewer reps.`
-      : `You recorded ${minimum} clean reps. Change that count before entering fewer total reps.`)
+      ? t(`Jump ${minimum} already has a landing flag. Clear that flag before entering fewer reps.`,
+        `第 ${minimum} 次跳跃已有落地标记。请先清除该标记，再减少次数。`)
+      : t(`You recorded ${minimum} clean reps. Change that count before entering fewer total reps.`,
+        `已记录 ${minimum} 次标准动作。请先修改这个数字，再减少总次数。`))
   ];
 }
 
@@ -777,10 +817,10 @@ function negativeFields(session, actions, exercise, set, actual) {
         return entry;
       };
       return h("fieldset", {},
-        h("legend", {}, "Rep " + (index + 1)),
-        editNumber(session, actions, exercise, set, "negative/" + index, "Actual lowering time (s)", current?.loweringS,
+        h("legend", {}, t("Rep " + (index + 1), "第 " + (index + 1) + " 次")),
+        editNumber(session, actions, exercise, set, "negative/" + index, t("Actual lowering time (s)", "实际下降用时（秒）"), current?.loweringS,
           (entry, value) => withRep(entry, "loweringS", value)),
-        truthField("Clean lowering", current?.formClean, value => actions.update(draft => {
+        truthField(t("Clean lowering", "下降动作是否标准"), current?.formClean, value => actions.update(draft => {
           editSet(draft, exercise, set, entry => withRep(entry, "formClean", value));
         })));
     })
@@ -794,7 +834,8 @@ function landingFlags(session, actions, exercise, set, actual) {
       const jump = index + 1;
       const flag = actual.landingFlags?.find(item => item.jump === jump);
       return h("div", { className: "button-row" },
-        ["hard", "unstable"].map(kind => button("Jump " + jump + " " + kind, () => actions.update(draft => {
+        ["hard", "unstable"].map(kind => button(t("Jump " + jump + " " + kind,
+          "第 " + jump + " 次" + (kind === "hard" ? "落地过重" : "落地不稳")), () => actions.update(draft => {
           editSet(draft, exercise, set, record => {
             const previous = (record.landingFlags ?? []).find(item => item.jump === jump);
             const flags = (record.landingFlags ?? []).filter(item => item.jump !== jump);
@@ -811,9 +852,10 @@ function fieldsForSet(session, actions, exercise, set, actual) {
   switch (exercise.kind) {
     case "hold":
       return [
-        field("holdS", "Actual hold (s)"),
-        exercise.id === "flexed-hang" && field("loweringS", "Actual lowering time (s)"),
-        button(actual.formBreakFlag ? "Clear form break" : "Flag form break", () => actions.update(draft => {
+        field("holdS", t("Actual hold (s)", "实际悬垂用时（秒）")),
+        exercise.id === "flexed-hang" && field("loweringS", t("Actual lowering time (s)", "实际下降用时（秒）")),
+        button(actual.formBreakFlag ? t("Clear form break", "取消姿势走样标记") :
+          t("Flag form break", "标记姿势走样"), () => actions.update(draft => {
           editSet(draft, exercise, set, record => ({ ...record, formBreakFlag: !record.formBreakFlag }));
         }))
       ];
@@ -824,26 +866,27 @@ function fieldsForSet(session, actions, exercise, set, actual) {
           const item = (record.sides ??= {})[side] ??= {};
           item.reps = value;
         };
-        const label = side === "left" ? "Left" : "Right";
+        const label = side === "left" ? t("Left", "左侧") : t("Right", "右侧");
         return h("fieldset", {},
           h("legend", {}, label),
           loadFields(session, actions, exercise, set, actual, side),
-          editNumber(session, actions, exercise, set, side + "/reps", label + " reps",
+          editNumber(session, actions, exercise, set, side + "/reps", label + t(" reps", "次数"),
             sideActual?.reps, writeReps, { integer: true }));
       });
     case "assisted":
       return [
-        field("assistanceKg", "Actual assistance (kg)"),
+        field("assistanceKg", t("Actual assistance (kg)", "实际辅助重量（公斤）")),
         repField(session, actions, exercise, set, actual),
-        editNumber(session, actions, exercise, set, "qualifyingReps", "Clean reps at target lowering time",
+        editNumber(session, actions, exercise, set, "qualifyingReps",
+          t("Clean reps at target lowering time", "按目标时长下降且动作标准的次数"),
           actual.qualifyingReps, (record, value) => {
             record.qualifyingReps = record.reps != null && value > record.reps ? null : value;
           }, { integer: true }),
-        field("loweringS", "Actual lowering time (s)")
+        field("loweringS", t("Actual lowering time (s)", "实际下降用时（秒）"))
       ];
     case "jumps":
       return [
-        field("heightCm", "Actual box height (cm)"),
+        field("heightCm", t("Actual box height (cm)", "实际跳箱高度（厘米）")),
         repField(session, actions, exercise, set, actual),
         landingFlags(session, actions, exercise, set, actual)
       ];
@@ -858,6 +901,147 @@ function fieldsForSet(session, actions, exercise, set, actual) {
 
 let openSetEditor;
 
+function logPlannedSet(session, exercise, set) {
+  if (actualSet(session, exercise, set)?.status) return false;
+  const reason = session.inputs?.["set/" + set.id + "/reason"]?.trim();
+  clearInputs(session, "set/" + set.id);
+  const entry = asPlanned(exercise);
+  if (reason) entry.reason = reason;
+  storeSet(session, exercise, set, entry);
+  startSetRest(session, exercise, set);
+  return true;
+}
+
+function skipSet(session, exercise, set) {
+  const reason = session.inputs?.["set/" + set.id + "/reason"]?.trim();
+  clearInputs(session, "set/" + set.id);
+  storeSet(session, exercise, set, { status: "skipped", ...(reason ? { reason } : {}) });
+  clearSetRest(session, set);
+}
+
+function clearSet(session, exercise, set) {
+  const entry = actualExercise(session, exercise.id);
+  entry.sets = entry.sets.filter(item => item.plannedSetId !== set.id);
+  if (exercise.kind === "hold") entry.formConfirmation = null;
+  if (exercise.kind === "jumps") entry.landingConfirmation = null;
+  clearInputs(session, "set/" + set.id);
+  clearSetRest(session, set);
+}
+
+function noteField(session, actions, exercise, set, actual) {
+  return input(session, actions, "set/" + set.id + "/reason", t("Set reason or note", "本组原因或备注"),
+    actual.reason, (draft, text) => {
+    const current = actualSet(draft, exercise, set);
+    if (current) storeSet(draft, exercise, set, { ...current, reason: text.trim() });
+  });
+}
+
+function firstOpenSet(session, exercise) {
+  const index = exercise.sets.findIndex(set => {
+    const actual = actualSet(session, exercise, set);
+    return !actual?.status || (actual.status !== "skipped" && !completeManualSet(exercise, actual));
+  });
+  return Math.max(0, index);
+}
+
+function openExercise(session, exercise) {
+  return { view: "exercise", exerciseId: exercise.id, setIndex: firstOpenSet(session, exercise) };
+}
+
+function simpleSetState(exercise, result) {
+  if (!result?.status || result.status === "missing") return stateChip(statusName("missing"), "missing");
+  if (result.status !== "skipped" && !completeManualSet(exercise, result)) {
+    return stateChip(t("Incomplete", "未填完"), "partial");
+  }
+  return stateChip(statusName(result.status), result.status);
+}
+
+function simpleSetRow(session, actions, exercise, index) {
+  const set = exercise.sets[index];
+  const actual = actualSet(session, exercise, set) ?? {};
+  const status = h("div", {}, simpleSetState(exercise, actual));
+  const key = session.id + "/" + set.id;
+  const skipped = actual.status === "skipped";
+  let quickLog;
+  const rowActions = { ...actions, update(change, options = {}) {
+    let updated;
+    return actions.update(draft => {
+      if (draft.cursor?.exerciseId === exercise.id) draft.cursor.setIndex = index;
+      change(draft);
+      updated = actualSet(draft, exercise, set);
+    }, { ...options, after() {
+      options.after?.();
+      if (options.refresh !== false || !status.isConnected) return;
+      status.replaceChildren(simpleSetState(exercise, updated));
+      if (updated?.status) quickLog?.remove();
+    } });
+  } };
+  const weight = !skipped && exercise.target ? loadEntry(session, rowActions, exercise, set, actual, null, true) : null;
+  const variant = actual.exercise && actual.exercise !== exercise.name ? actual.exercise : null;
+  const alternateInstruction = variant && exerciseInstruction(exercise.id, variant);
+  quickLog = !actual.status && targetAvailable(exercise) ? button(t("Done as planned", "按计划完成"),
+    () => rowActions.update(draft => {
+      if (logPlannedSet(draft, exercise, set) && index + 1 < exercise.sets.length) draft.cursor.setIndex = index + 1;
+    })) : null;
+  const name = actions.compact
+    ? t("Set " + set.ordinal + " of " + exercise.sets.length, "第 " + set.ordinal + " 组，共 " + exercise.sets.length + " 组")
+    : t("Set " + set.ordinal, "第 " + set.ordinal + " 组");
+  return h("article", { className: "set-entry-row", "data-set-id": set.id, "aria-label": name },
+    h("div", { className: "set-entry-heading meta-row" }, h("h3", {}, name), status),
+    variant && h("p", { className: "muted" }, t("Exercise performed: ", "实际动作：") + term(variant)),
+    !skipped && h("div", { className: "set-entry-fields" },
+      weight?.field, repField(session, rowActions, exercise, set, actual, t("Reps", "次数"))),
+    weight?.hint,
+    h("details", { className: "set-entry-options", open: openSetEditor === key,
+      onToggle: event => {
+        if (!event.currentTarget.isConnected) return;
+        if (event.currentTarget.open) openSetEditor = key;
+        else if (openSetEditor === key) openSetEditor = null;
+      } },
+      h("summary", {}, t("Set options", "本组选项")),
+      weight?.unitSelect,
+      variantField(session, rowActions, exercise, set, actual),
+      exercise.alternatives?.length > 0 && (actual.load?.value != null || actual.reps != null) &&
+        h("p", { className: "muted" }, t("Changing the exercise clears the weight and reps for this set.",
+          "更换动作会清除本组的重量和次数。")),
+      alternateInstruction && h("p", { className: "muted" }, translatedInstruction(alternateInstruction, exercise.id, variant)),
+      noteField(session, rowActions, exercise, set, actual),
+      h("div", { className: "button-row" },
+        quickLog,
+        !skipped && button(actual.status ? t("Replace result with skipped", "改为已跳过") : t("Skip set", "跳过本组"),
+          () => rowActions.update(draft => skipSet(draft, exercise, set))),
+        actual.status && button(skipped ? t("Enter this set", "填写本组") : t("Clear set entry", "清除本组记录"),
+          () => rowActions.update(draft => clearSet(draft, exercise, set))))));
+}
+
+function renderSimpleExercise(session, actions, exercise, activeIndex) {
+  const index = Math.min(activeIndex, exercise.sets.length - 1);
+  const compact = !!actions.compact;
+  const indexes = compact ? [index] : exercise.sets.map((_, slot) => slot);
+  const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
+  const visit = position => actions.update(draft => { draft.cursor.setIndex = position; });
+  const moveOn = () => actions.update(draft => { draft.cursor = openExercise(draft, next); });
+  const instruction = exercise.instruction ?? exerciseInstruction(exercise.id, exercise.name);
+  return h("section", { className: compact ? "simple-exercise compact-exercise" : "simple-exercise" },
+    h("h2", {}, term(exercise.name)),
+    h("p", { className: "muted" }, exerciseTarget(exercise, false)),
+    h("div", { className: "set-entry-list" }, indexes.map(slot => simpleSetRow(session, actions, exercise, slot))),
+    compact ? h("div", { className: "compact-set-actions button-row" },
+      button(t("Previous set", "上一组"), () => visit(index - 1), { disabled: index === 0 }),
+      index + 1 < exercise.sets.length ? button(t("Next set", "下一组"), () => visit(index + 1), { className: "button-primary" }) :
+        next && button(t("Next exercise", "下一个动作"), moveOn, { className: "button-primary" }))
+      : next && button(t("Next exercise", "下一个动作"), moveOn, { className: "full" }),
+    (instruction || exercise.cue || exercise.restS) && h("details", { className: "form-tips" },
+      h("summary", {}, t("Exercise guidance", "动作说明")),
+      instruction && h("p", { className: "exercise-instruction" }, translatedInstruction(instruction, exercise.id, exercise.name)),
+      exercise.cue && h("p", { className: "muted" }, translatedCue(exercise.cue)),
+      exercise.restS && h("p", { className: "muted" }, exerciseTarget(exercise))));
+}
+
+function simpleExercise(exercise) {
+  return !exercise.kind;
+}
+
 function renderExercise(session, actions, exercise, index) {
   const set = exercise.sets[index];
   const actual = actualSet(session, exercise, set) ?? {};
@@ -868,8 +1052,8 @@ function renderExercise(session, actions, exercise, index) {
   };
   const end = index === exercise.sets.length - 1;
   const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
-  const targetNumber = exercise.target?.value != null ? exercise.target.value + " " + exercise.target.unit :
-    exerciseReps(exercise) == null ? null : exerciseReps(exercise) + " reps";
+  const targetNumber = exercise.target?.value != null ? exercise.target.value + " " + term(exercise.target.unit) :
+    exerciseReps(exercise) == null ? null : exerciseReps(exercise) + " " + term("reps");
   const variantName = actual.exercise ?? exercise.name;
   const variant = [exercise, ...(exercise.alternatives ?? []), ...(exercise.substitutions ?? [])]
     .find(option => option.name === variantName);
@@ -877,24 +1061,18 @@ function renderExercise(session, actions, exercise, index) {
   const editorKey = `${session.id}/${set.id}`;
   const hasManualDraft = actual.method === "entered" && !completeManualSet(exercise, actual);
   const cue = variant?.cue ?? (variantName === exercise.name ? exercise.cue : null);
-  const editorTitle = result => exercise.kind === "hold" ? "Hold time and form"
-    : exercise.kind === "jumps" ? "Jump results and landings"
-      : result?.status ? "Edit result" : targetAvailable(exercise) ? "Enter a different result" : "Enter your result";
+  const editorTitle = result => exercise.kind === "hold" ? t("Hold time and form", "悬垂用时和姿势")
+    : exercise.kind === "jumps" ? t("Jump results and landings", "跳箱结果和落地情况")
+      : result?.status ? t("Edit result", "编辑结果") : targetAvailable(exercise)
+        ? t("Enter a different result", "填写不同结果") : t("Enter your result", "填写你的结果");
   const editorHeading = h("summary", {}, editorTitle(actual));
   const resultLine = (result, exerciseRecord) => result?.status
     ? h("p", { className: "recorded-set" }, setLine(set.ordinal, result, exercise, exerciseRecord, false))
-    : stateChip("Not recorded", "missing");
+    : stateChip(statusName("missing"), "missing");
   const resultDisplay = h("div", {}, resultLine(actual, record));
   const quickLog = !actual.status && targetAvailable(exercise) ? h("div", { className: "thumb-actions" },
-    button("Done as planned", () => actions.update(draft => {
-      if (actualSet(draft, exercise, set)?.status) return;
-      const reason = draft.inputs?.["set/" + set.id + "/reason"]?.trim();
-      clearInputs(draft, "set/" + set.id);
-      const entry = asPlanned(exercise);
-      if (reason) entry.reason = reason;
-      storeSet(draft, exercise, set, entry);
-      startSetRest(draft, exercise, set);
-      advance(draft);
+    button(t("Done as planned", "按计划完成"), () => actions.update(draft => {
+      if (logPlannedSet(draft, exercise, set)) advance(draft);
     }), { className: "button-primary" })) : null;
   const editActions = { ...actions, update(change, options = {}) {
     let updated;
@@ -911,16 +1089,19 @@ function renderExercise(session, actions, exercise, index) {
       if (updated?.status) quickLog?.remove();
     } });
   } };
-  return h("section", { className: "logger-stack" },
-    h("h2", {}, variantName),
-    instruction && h("p", { className: "exercise-instruction" }, instruction),
-    h("div", { className: "button-row" }, exercise.sets.map((item, position) =>
-      button("Set " + item.ordinal, () => visit(position), {
+  return h("section", { className: actions.compact ? "logger-stack compact-exercise" : "logger-stack" },
+    h("h2", {}, term(variantName)),
+    !actions.compact && instruction &&
+      h("p", { className: "exercise-instruction" }, translatedInstruction(instruction, exercise.id, variantName)),
+    !actions.compact && h("div", { className: "button-row" }, exercise.sets.map((item, position) =>
+      button(t("Set " + item.ordinal, "第 " + item.ordinal + " 组"), () => visit(position), {
         "aria-current": position === index ? "step" : null
       }))),
     h("article", { className: "card target-display" },
-      h("h3", {}, "Set " + set.ordinal + " of " + exercise.sets.length),
-      variantName !== exercise.name && h("p", { className: "muted" }, "Planned exercise: " + exercise.name),
+      h("h3", {}, t("Set " + set.ordinal + " of " + exercise.sets.length,
+        "第 " + set.ordinal + " 组，共 " + exercise.sets.length + " 组")),
+      variantName !== exercise.name && h("p", { className: "muted" },
+        t("Planned exercise: ", "计划动作：") + term(exercise.name)),
       targetNumber && h("strong", { className: "target-number" }, targetNumber),
       h("p", {}, exerciseTarget(exercise)),
       resultDisplay, quickLog),
@@ -935,52 +1116,43 @@ function renderExercise(session, actions, exercise, index) {
       editorHeading,
       variantField(session, editActions, exercise, set, actual),
       fieldsForSet(session, editActions, exercise, set, actual),
-      input(session, editActions, "set/" + set.id + "/reason", "Set reason or note", actual.reason, (draft, text) => {
-        const current = actualSet(draft, exercise, set);
-        if (current) storeSet(draft, exercise, set, { ...current, reason: text.trim() });
-      }),
+      noteField(session, editActions, exercise, set, actual),
       h("div", { className: "button-row" },
-        actual.status !== "skipped" && button("Skip set", () => actions.update(draft => {
-          const reason = draft.inputs?.["set/" + set.id + "/reason"]?.trim();
-          clearInputs(draft, "set/" + set.id);
-          storeSet(draft, exercise, set, { status: "skipped", ...(reason ? { reason } : {}) });
-          clearSetRest(draft, set);
-        })),
-        actual.status && button("Clear set entry", () => actions.update(draft => {
-          const entry = actualExercise(draft, exercise.id);
-          entry.sets = entry.sets.filter(item => item.plannedSetId !== set.id);
-          if (exercise.kind === "hold") entry.formConfirmation = null;
-          if (exercise.kind === "jumps") entry.landingConfirmation = null;
-          clearInputs(draft, "set/" + set.id);
-          clearSetRest(draft, set);
-        })))),
-    cue && h("details", { className: "form-tips" }, h("summary", {}, "Form tips"), h("p", { className: "muted" }, cue)),
+        actual.status !== "skipped" && button(t("Skip set", "跳过本组"), () => actions.update(draft => skipSet(draft, exercise, set))),
+        actual.status && button(t("Clear set entry", "清除本组记录"), () => actions.update(draft => clearSet(draft, exercise, set))))),
+    cue && h("details", { className: "form-tips" }, h("summary", {}, t("Form tips", "动作提示")),
+      h("p", { className: "muted" }, translatedCue(cue))),
+    actions.compact && instruction && h("details", { className: "form-tips" },
+      h("summary", {}, t("Exercise guidance", "动作说明")),
+      h("p", { className: "exercise-instruction" }, translatedInstruction(instruction, exercise.id, variantName))),
     end && (exercise.kind === "hold" || exercise.kind === "jumps") && h("article", { className: "card" },
-      truthField(exercise.kind === "hold" ? "All holds clean except flagged?" : "All landings soft and stable except flagged?",
+      truthField(exercise.kind === "hold"
+        ? t("All holds clean except flagged?", "除标记的组外，其他组的悬垂姿势是否标准？")
+        : t("All landings soft and stable except flagged?", "除标记的次数外，其他落地是否都轻稳？"),
         exercise.kind === "hold" ? record.formConfirmation : record.landingConfirmation,
         value => actions.update(draft => {
           const entry = actualExercise(draft, exercise.id);
           const key = exercise.kind === "hold" ? "formConfirmation" : "landingConfirmation";
           entry[key] = value;
         }))),
-    h("div", { className: "button-row" },
-      index > 0 && button("Previous set", () => visit(index - 1)),
-      !end && button("Next set", () => visit(index + 1), { className: "button-primary" }),
-      end && next && button("Next exercise", () => actions.update(draft => {
-        draft.cursor = { view: "exercise", exerciseId: next.id, setIndex: 0 };
+    h("div", { className: actions.compact ? "compact-set-actions button-row" : "button-row" },
+      index > 0 && button(t("Previous set", "上一组"), () => visit(index - 1)),
+      !end && button(t("Next set", "下一组"), () => visit(index + 1), { className: "button-primary" }),
+      end && next && button(t("Next exercise", "下一个动作"), () => actions.update(draft => {
+        draft.cursor = openExercise(draft, next);
       }), { className: "button-primary" })));
 }
 
 const testOptions = [
-  { kind: "pull-ups", name: "Strict pull-ups", count: 1, venue: "Bar", field: "strictReps", label: "Strict reps", integer: true },
-  { kind: "long-jump", name: "Standing long jump", count: 3, venue: "Jump area", field: "distanceCm", label: "Distance (cm)" },
-  { kind: "sprint-50m", name: "50 m sprint", count: 2, venue: "track", field: "elapsedS", label: "Time (s)" }
+  { kind: "pull-ups", name: "Strict pull-ups", count: 1, venue: "Bar", field: "strictReps", label: ["Strict reps", "标准动作次数"], integer: true },
+  { kind: "long-jump", name: "Standing long jump", count: 3, venue: "Jump area", field: "distanceCm", label: ["Distance (cm)", "距离（厘米）"] },
+  { kind: "sprint-50m", name: "50 m sprint", count: 2, venue: "track", field: "elapsedS", label: ["Time (s)", "用时（秒）"] }
 ];
 
 function renderTests(session, actions) {
-  return h("section", { className: "logger-stack" }, h("h2", {}, "Tests"),
+  return h("section", { className: "logger-stack" }, h("h2", {}, t("Tests", "测试")),
     testOptions.map(option => h("article", { className: "card" },
-      h("h3", {}, option.name),
+      h("h3", {}, term(option.name)),
       Array.from({ length: option.count }, (_, index) => {
         const id = option.kind + "-" + (index + 1);
         const find = draft => draft.actual.tests.find(test => test.id === id);
@@ -998,10 +1170,10 @@ function renderTests(session, actions) {
           }
         };
         return h("fieldset", {},
-          h("legend", {}, "Attempt " + (index + 1)),
-          numberField(session, actions, key + "/value", option.label, current?.[option.field],
+          h("legend", {}, t("Attempt " + (index + 1), "第 " + (index + 1) + " 次尝试")),
+          numberField(session, actions, key + "/value", t(...option.label), current?.[option.field],
             change, { integer: option.integer }),
-          truthField("Valid attempt?", current?.valid, answer => actions.update(draft => {
+          truthField(t("Valid attempt?", "这次测试有效吗？"), current?.valid, answer => actions.update(draft => {
             const latest = find(draft);
             if (latest) latest.valid = answer;
           })));
@@ -1013,27 +1185,33 @@ export function renderLogger(session, actions) {
   actions = timer.actions;
   const cursor = session.cursor;
   const exercise = cursor?.view === "exercise" && session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
+  const hasRun = session.snapshot.run.mode !== "none";
+  const showRun = hasRun && cursor?.view === "run";
+  const showTests = cursor?.view === "tests";
+  const overview = !showRun && !showTests && !exercise;
   const open = view => actions.update(draft => { draft.cursor = view; });
-  return h("div", { className: "logger-stack" },
-    cursor && button("Workout overview", () => open(null)),
-    cursor?.view === "run" && renderRun(session, actions),
-    cursor?.view === "tests" && renderTests(session, actions),
-    exercise && renderExercise(session, actions, exercise, cursor.setIndex ?? 0),
-    (!cursor || (!exercise && !["run", "tests"].includes(cursor.view))) && h("section", { className: "logger-stack" },
-      h("h2", {}, "Today's workout"),
-      h("article", { className: "card" },
-        button("Run", () => open({ view: "run" })),
-        stateChip(statusNames[session.actual.run.status] ?? "Not recorded", session.actual.run.status)),
+  const choiceClass = actions.compact ? "compact-choice" : "card";
+  return h("div", { className: actions.compact ? "logger-stack logger-compact" : "logger-stack" },
+    !overview && button(t("Workout overview", "训练概览"), () => open(null)),
+    showRun && renderRun(session, actions),
+    showTests && renderTests(session, actions),
+    exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
+    overview && h("section", { className: actions.compact ? "logger-stack compact-overview" : "logger-stack" },
+      h("h2", {}, t("Today's workout", "今日训练")),
+      hasRun && h("article", { className: choiceClass },
+        button(t("Run", "跑步"), () => open({ view: "run" })),
+        stateChip(statusName(session.actual.run.status), session.actual.run.status)),
       session.snapshot.exercises.map(item => {
         const recorded = actualExercise(session, item.id)?.sets.length ?? 0;
-        return h("article", { className: "card" },
-          button(item.name, () => open({ view: "exercise", exerciseId: item.id, setIndex: 0 })),
-          h("p", { className: "muted" }, recorded + " of " + item.sets.length + " sets recorded"));
+        return h("article", { className: choiceClass },
+          button(term(item.name), () => open(openExercise(session, item))),
+          h("p", { className: "muted" }, t(recorded + " of " + item.sets.length + " sets recorded",
+            "已记录 " + recorded + " 组，共 " + item.sets.length + " 组")));
       }),
-      button("Log additional tests", () => open({ view: "tests" }))),
-    cursor ? [
+      button(t("Log additional tests", "记录其他测试"), () => open({ view: "tests" }))),
+    !overview ? [
       h("div", { className: "thumb-actions logger-footer timer-only" }, timer.mount),
-      button("Review workout", actions.finish, { className: "full" })
+      button(t("Review workout", "核对训练记录"), actions.finish, { className: "full" })
     ] : h("div", { className: "thumb-actions logger-footer" }, timer.mount,
-      button("Review workout", actions.finish, { className: "button-primary" })));
+      button(t("Review workout", "核对训练记录"), actions.finish, { className: "button-primary" })));
 }

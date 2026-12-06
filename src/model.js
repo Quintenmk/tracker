@@ -1,5 +1,10 @@
+import {
+  DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
+  listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
+} from "./programs.js";
+
 const PLAN_VERSION = "2026-12-04";
-const WORKOUTS = Object.freeze(["Push", "Pull", "Legs"]);
+const WORKOUTS = PROGRAM_DAYS;
 const TESTS = {
   "run-1000m": {name: "1000 m run", unit: "s", lower: true},
   "pull-ups": {name: "Pull-ups", unit: "reps", lower: false},
@@ -40,100 +45,6 @@ const VARIABLE_SPECS = [
   ["leg-curl", "Leg curl machine", "kg", "machine setting"],
   ["calf-raise", "Calf raises", "kg", "machine setting"],
 ];
-const EXERCISE_SPECS = {
-  Push: [
-    ["pec-fly", "Pec fly machine", "Pec fly machine", 3, [8, 10], [90], {
-      instruction: "Sit with the handles at chest height, bring your arms together with slightly bent elbows and let them open slowly.",
-    }],
-    ["incline-press", "Incline dumbbell press", "Dumbbells", 3, [8, 10], [120, 180], {
-      instruction: "Lie on an incline bench, lower the dumbbells beside your upper chest and press them back up.",
-    }],
-    ["chest", "Flat bench", "Barbell", 3, [8, 10], [120, 180], {
-      variableId: "flat-bench", planSlot: "Flat bench or machine chest press",
-      instruction: "Lie on the flat bench with feet planted, lower the bar toward your lower chest and press it back up.",
-      alternatives: [{
-        name: "Machine chest press", equipment: "Chest press machine", variableId: "chest-press",
-        instruction: "Adjust the seat so the handles line up with your chest, then press them forward and return slowly.",
-      }],
-    }],
-    ["shoulder-press", "Seated dumbbell shoulder press", "Dumbbells", 3, [8, 10], [120], {
-      instruction: "Sit upright, press the dumbbells from shoulder height to overhead and lower them back to shoulder height.",
-    }],
-    ["lateral-raise", "Lateral raises", "Dumbbells", 3, [12, 15], [60, 90], {
-      cue: "Lead with elbows, stop at shoulder height, no shrugging.",
-      instruction: "With a slight bend in your elbows, lift the dumbbells out to shoulder height and lower them slowly.",
-    }],
-    ["pushdown", "Tricep rope pushdown", "Rope cable", 3, [10, 12], [60, 90], {
-      instruction: "Keep your elbows near your sides, push the rope toward your thighs and let your forearms rise slowly.",
-    }],
-  ],
-  Pull: [
-    ["dead-hang", "Dead hang", "Pull-up bar", 4, null, [60], {
-      kind: "hold", cue: "Overhand grip, straight arms.",
-      instruction: "Grip the bar with your palms facing away and hang still with straight arms and your feet off the floor.",
-    }],
-    ["flexed-hang", "Flexed-arm hang", "Pull-up bar", 5, null, [60], {
-      kind: "hold", cue: "Chin over the bar, lower in 2–3 s.",
-      instruction: "Use a step to reach chin height above the bar, hold without swinging and lower under control.",
-    }],
-    ["assisted", "Assisted pull-up machine", "Assisted pull-up machine", 3, [8], [90], {
-      variableId: "pull-up-assistance", kind: "assisted", loweringS: 3,
-      cue: "Lower in 3 s. Band or lat pulldown if the machine is unavailable.",
-      instruction: "Set the assistance, use the machine’s support pad and pull your chin above the bar before lowering in three seconds.",
-      substitutions: [{
-        name: "Band-assisted pull-up",
-        instruction: "With a securely looped resistance band supporting one knee, pull your chin above the bar and lower under control.",
-      }, {
-        name: "Lat pulldown",
-        instruction: "Sit with your thighs under the pad, pull the bar toward your upper chest and let it rise slowly.",
-      }],
-    }],
-    ["row", "Dumbbell row", "Dumbbells", 3, [8, 10], [60, 90], {
-      kind: "sided", sideUnit: "arm",
-      instruction: "Brace one hand against a bench and pull the dumbbell toward your hip without twisting, then lower it.",
-    }],
-    ["scapular", "Scapular pulls", "Pull-up bar", 3, [8], [60], {
-      variableId: null, cue: "Straight arms, pull shoulders down and back.",
-      instruction: "Hang from the bar and lift your body slightly by drawing your shoulders down and back while keeping your elbows straight.",
-    }],
-  ],
-  Legs: [
-    ["box", "Box jumps", "Box", 4, [5], [90], {
-      kind: "jumps", cue: "Step down and land softly.",
-      instruction: "Jump from both feet, land softly with both feet fully on the box and step back down.",
-    }],
-    ["squat", "Back squat", "Barbell", 3, [6, 8], [120, 180], {
-      variableId: "back-squat", planSlot: "Back squat or goblet squat",
-      instruction: "With the bar across your upper back, bend your hips and knees to squat, then stand back up.",
-      alternatives: [{
-        name: "Goblet squat", equipment: "Dumbbell", variableId: "goblet-squat",
-        instruction: "Hold a dumbbell upright against your chest, bend your hips and knees to squat, then stand back up.",
-      }],
-    }],
-    ["rdl", "Romanian deadlift", "Barbell", 3, [8, 10], [120], {
-      instruction: "Keep your knees slightly bent, push your hips back to lower the bar close to your legs and stand tall again.",
-    }],
-    ["split-squat", "Bulgarian split squat", "Dumbbells", 2, [8, 10], [90], {
-      kind: "sided", sideUnit: "leg",
-      instruction: "Rest the top of your back foot on a bench, bend your front knee to lower yourself and push through the front foot to stand.",
-    }],
-    ["leg-curl", "Leg curl machine", "Leg curl machine", 3, [10, 12], [60, 90], {
-      instruction: "Line up your knees with the machine’s pivot, curl your heels toward you and slowly straighten your legs.",
-    }],
-    ["calf-raise", "Calf raises", "Calf raise machine", 3, [12, 15], [60], {
-      instruction: "Press through the balls of your feet to lift your heels, pause briefly and lower under control.",
-    }],
-  ],
-};
-const NEGATIVES = ["negatives", "Negatives", "Pull-up bar", 3, [3], [90], {
-  variableId: null, kind: "negatives", timeRangeS: {min: 3, max: 6, aim: 3},
-  cue: "Jump to chin over the bar, then lower in 3–6 s.",
-  instruction: "Step or jump until your chin is above the bar, then lower for three to six seconds without swinging.",
-}];
-const STRICT = ["strict", "Strict pull-ups", "Pull-up bar", 3, null, [120, 180], {
-  variableId: null, kind: "strict", cue: "Dead hang → chin over the bar → straight arms. No kicking.",
-  instruction: "Start with straight arms, pull your chin above the bar and lower to straight arms without kicking.",
-}];
 const EXERCISES_BY_ID = new Map([...Object.values(EXERCISE_SPECS).flat(), NEGATIVES, STRICT]
   .map(spec => [spec[0], spec]));
 
@@ -160,6 +71,7 @@ export function createState() {
     },
     draft: null, pausedDrafts: [], sessions: [], painReports: [], weekDecisions: [], suggestionStates: {},
     variableHistory: [], baselineTests: [], independentTests: [], anchorDate: null, nextSessionNumber: 1,
+    programs: [], customExercises: [],
   };
 }
 
@@ -177,16 +89,24 @@ const variable = (variables, id) => variables.find((entry) => entry.id === id);
 const intervalTargets = (session) => session.snapshot.run.segments.filter(({kind}) => kind === "interval");
 const targetSpeed = (session) => session ? intervalTargets(session)[0]?.speedKmh : null;
 const openLowerLegPain = (pain) => /shin|knee|calf|calves/i.test(pain?.location ?? "");
+const sessionProgram = (session) => session.snapshot.program?.id ?? DEFAULT_PROGRAM_ID;
+const selectedId = (state) => state.settings.programId ?? DEFAULT_PROGRAM_ID;
+const programAnchor = (state, id) =>
+  id === DEFAULT_PROGRAM_ID ? state.anchorDate : getProgramSettings(state, id)?.anchorDate;
 
 function weekOf(anchor, date) {
   const difference = Date.parse(date) - Date.parse(anchor ?? date);
   return Math.max(1, Math.floor(difference / 604_800_000) + 1);
 }
 
-export function trainingSchedule(state, now = new Date()) {
-  const week = weekOf(state.anchorDate, localDate(now));
-  const testWeek = week % 4 === 0;
-  const inThisWeek = session => weekOf(state.anchorDate, session.trainingDate) === week;
+export function trainingSchedule(state, now = new Date(), programId = selectedId(state)) {
+  const anchor = programAnchor(state, programId);
+  const week = weekOf(anchor, localDate(now));
+  const program = getProgramSettings(state, programId);
+  const hasRuns = programId === DEFAULT_PROGRAM_ID || Object.values(program?.days ?? {}).some(day => day.run);
+  const testWeek = hasRuns && week % 4 === 0;
+  const inThisWeek = session => sessionProgram(session) === programId && session.snapshot.run.mode !== "none"
+    && weekOf(anchor, session.trainingDate) === week;
   const testDue = testWeek && !(state.sessions.some(inThisWeek) || state.pausedDrafts?.some(inThisWeek)
     || (state.draft && inThisWeek(state.draft)));
   return {week, testWeek, testDue};
@@ -215,7 +135,28 @@ function snapshotExercises(settings, day) {
   });
 }
 
-function snapshotRun(settings, test) {
+function snapshotCustomExercises(program, day, catalogue) {
+  const byId = new Map(catalogue.map(entry => [entry.id, entry]));
+  return program.days[day].exercises.map(slot => {
+    const entry = byId.get(slot.catalogId);
+    const setting = variable(program.variables, entry.id);
+    const target = setting ? {value: setting.value, unit: setting.unit, basis: setting.basis} : null;
+    const equipment = entry.id === "box" && numeric(target?.value) ? `${target.value} cm box` : entry.equipment;
+    const sets = Array.from({length: slot.sets}, (_, i) => ({id: `${entry.id}-${i + 1}`, ordinal: i + 1}));
+    return {
+      id: entry.id, setCount: slot.sets, name: entry.name, equipment, target, sets,
+      ...(entry.key ? {catalogKey: entry.key} : {}),
+      reps: slot.repsMin == null ? null : {min: slot.repsMin, max: slot.repsMax, aim: slot.repsMin},
+      restS: {min: slot.restMinS ?? entry.restMinS, max: slot.restMaxS ?? entry.restMaxS},
+      variableId: setting?.id ?? null,
+      ...Object.fromEntries(["kind", "cue", "instruction", "sideUnit", "timeRangeS", "loweringS", "substitutions"]
+        .filter(key => entry[key] !== undefined).map(key => [key, entry[key]])),
+    };
+  });
+}
+
+function snapshotRun(settings, test, enabled = true) {
+  if (!enabled) return {mode: "none", segments: []};
   const segments = [{id: "warm-up", kind: "warm-up", durationS: 300, speedRangeKmh: {min: 8, max: 9}, inclinePct: 1}];
   if (test) {
     segments.push({id: "test-1000m", kind: "test", distanceM: 1000, inclinePct: 1});
@@ -241,24 +182,36 @@ function snapshotRun(settings, test) {
 export function startSession(state, day, now = new Date()) {
   if (state.draft) return state.draft;
   if (!WORKOUTS.includes(day)) throw new RangeError("Choose Push, Pull or Legs.");
+  const program = selectedProgram(state);
+  if (!isProgramDayConfigured(program, day)) throw new RangeError("Set up this workout day before starting it.");
+  const settings = getProgramSettings(state, program.id);
   const trainingDate = localDate(now);
   evaluateClosedWeeks(state, now);
-  const {testDue: test} = trainingSchedule(state, now);
+  const enabled = program.days[day].run;
+  const {testDue} = trainingSchedule(state, now, program.id);
+  const test = enabled && testDue;
+  const custom = program.id !== DEFAULT_PROGRAM_ID;
   const number = state.nextSessionNumber++;
   const snapshot = structuredClone({
-    pullUpPhase: state.settings.pullUpPhase,
-    variables: state.settings.variables,
-    run: snapshotRun(state.settings, test),
-    exercises: snapshotExercises(state.settings, day),
+    pullUpPhase: settings.pullUpPhase,
+    variables: settings.variables,
+    run: snapshotRun(settings, test, enabled),
+    exercises: custom ? snapshotCustomExercises(program, day, exerciseCatalog(state)) : snapshotExercises(settings, day),
     scheduledTests: test ? ["run-1000m"] : [],
+    ...(custom ? {program: {
+      id: program.id, key: program.key, name: program.name, version: program.version,
+      runEnabled: Object.values(program.days).some(item => item.run),
+    }} : {}),
   });
   state.draft = {
     id: `session-${number}`, number, day, trainingDate, startedAt: now.toISOString(),
+    transferId: crypto.randomUUID(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    planVersion: PLAN_VERSION, status: "draft", revision: 1, editHistory: [], snapshot,
+    planVersion: custom ? `program-v${program.version}` : PLAN_VERSION,
+    status: "draft", revision: 1, editHistory: [], snapshot,
     inputs: {}, cursor: null,
     actual: {
-      run: {status: "missing", segments: []},
+      run: {status: enabled ? "missing" : "not-recorded", segments: []},
       exercises: snapshot.exercises.map((exercise) => ({exerciseId: exercise.id, sets: []})),
       pain: {reported: null}, notes: null, tests: [], effort: null, bodyweightKg: null,
     },
@@ -281,6 +234,14 @@ export function resumeSession(state, id) {
   if (index < 0) return null;
   [state.draft] = paused.splice(index, 1);
   return state.draft;
+}
+
+export function removePausedSession(state, id) {
+  const paused = state.pausedDrafts ?? [];
+  const index = paused.findIndex(draft => draft.id === id);
+  if (index < 0) return false;
+  paused.splice(index, 1);
+  return true;
 }
 
 function setRows(session, exerciseId) {
@@ -471,7 +432,7 @@ function sessionDecisions(session, prior, painReports) {
     }
   }
   const speed = variable(session.snapshot.variables, "run-speed");
-  const previousRun = prior.at(-1);
+  const previousRun = prior.findLast(entry => entry.snapshot.run.mode !== "none");
   const run = intervalEvidence(session);
   if (previousRun && numeric(speed.value) && targetSpeed(previousRun) === speed.value
     && intervalEvidence(previousRun).failed && run.failed) {
@@ -489,7 +450,7 @@ function sessionDecisions(session, prior, painReports) {
         : "The pain check was not recorded clearly enough to qualify for the weekly increase.");
     }
   }
-  const phase = phaseEvidence(session);
+  const phase = sessionProgram(session) === DEFAULT_PROGRAM_ID ? phaseEvidence(session) : null;
   if (phase) recommendations.push({
     id: `${session.id}-pull-phase`, variableId: "pull-up-phase", from: session.snapshot.pullUpPhase,
     status: "pending", ...phase,
@@ -596,7 +557,7 @@ function painCheck(session, reports) {
   return !painIntersects(reports, session.trainingDate, session.trainingDate);
 }
 
-function speedAtWeekClose(state, sessions, week, now, previous) {
+function speedAtWeekClose(state, sessions, week, now, previous, programId) {
   const signature = JSON.stringify(sessions.map(({id, revision}) => [id, revision]));
   if (previous?.signature === signature) return null;
   const qualifying = sessions.filter((session) => intervalEvidence(session).passed && painCheck(session, state.painReports));
@@ -621,7 +582,7 @@ function speedAtWeekClose(state, sessions, week, now, previous) {
       : "At least one finished session did not meet the interval or pain check.";
   if (previous?.recommendation) {
     const old = previous.recommendation;
-    if (resolvedStatus(state, old) === "pending") state.suggestionStates[old.id] = {status: "superseded", date: now.toISOString()};
+    if (resolvedStatus(state, old, programId) === "pending") state.suggestionStates[old.id] = {status: "superseded", date: now.toISOString()};
   }
   const last = sessions.at(-1);
   const recommendation = ok ? {
@@ -635,26 +596,29 @@ function speedAtWeekClose(state, sessions, week, now, previous) {
     week, evaluatedAt: now.toISOString(), status: ok ? "qualified" : "blocked",
     finishedSessions: sessions.length, qualifyingSessions: qualifying.length, evidence, signature,
     sessionId: last?.id ?? null, recommendation,
+    ...(programId === DEFAULT_PROGRAM_ID ? {} : {programId}),
   };
 }
 
-export function evaluateClosedWeeks(state, now = new Date()) {
-  if (!state.anchorDate) return 0;
-  const currentWeek = weekOf(state.anchorDate, localDate(now));
+function evaluateProgramWeeks(state, now, programId, sessions) {
+  const anchor = programAnchor(state, programId);
+  if (!anchor) return 0;
+  const currentWeek = weekOf(anchor, localDate(now));
   if (currentWeek === 1) return 0;
-  const ordered = [...state.sessions].sort(compareSessions);
   const byWeek = new Map();
-  for (const session of ordered) {
-    const week = weekOf(state.anchorDate, session.trainingDate);
+  for (const session of sessions) {
+    const week = weekOf(anchor, session.trainingDate);
     if (week >= currentWeek) continue;
     if (!byWeek.has(week)) byWeek.set(week, []);
     byWeek.get(week).push(session);
   }
-  const previousByWeek = new Map(state.weekDecisions.map(decision => [decision.week, decision]));
+  const previousByWeek = new Map(state.weekDecisions
+    .filter(decision => (decision.programId ?? DEFAULT_PROGRAM_ID) === programId)
+    .map(decision => [decision.week, decision]));
   let added = 0;
   for (let week = 1; week < currentWeek; week += 1) {
     const sessions = byWeek.get(week) ?? [];
-    const decision = speedAtWeekClose(state, sessions, week, now, previousByWeek.get(week));
+    const decision = speedAtWeekClose(state, sessions, week, now, previousByWeek.get(week), programId);
     if (!decision) continue;
     state.weekDecisions.push(decision);
     const last = sessions.at(-1);
@@ -669,6 +633,21 @@ export function evaluateClosedWeeks(state, now = new Date()) {
   return added;
 }
 
+export function evaluateClosedWeeks(state, now = new Date()) {
+  const runsByProgram = new Map();
+  for (const session of [...state.sessions].sort(compareSessions)) {
+    if (session.snapshot.run.mode === "none") continue;
+    const programId = sessionProgram(session);
+    if (!runsByProgram.has(programId)) runsByProgram.set(programId, []);
+    runsByProgram.get(programId).push(session);
+  }
+  return listPrograms(state).reduce((total, program) => {
+    const runs = runsByProgram.get(program.id) ?? [];
+    return Object.values(program.days).some(day => day.run) || runs.length
+      ? total + evaluateProgramWeeks(state, now, program.id, runs) : total;
+  }, 0);
+}
+
 function previousSessionView(session) {
   if (!session) return null;
   return {
@@ -679,7 +658,7 @@ function previousSessionView(session) {
       const {sets, entry} = setRows(session, plan.id);
       const extra = entry?.sets.filter((set) => !plan.sets.some(({id}) => id === set.plannedSetId)) ?? [];
       return {
-        name: plan.name, kind: plan.kind, variableId: plan.variableId, formConfirmation: entry?.formConfirmation,
+        name: plan.name, kind: plan.kind, variableId: plan.variableId, target: plan.target, formConfirmation: entry?.formConfirmation,
         landingConfirmation: entry?.landingConfirmation,
         sets: [...sets.map((set, i) => set ?? {ordinal: i + 1, status: "not-recorded"}), ...extra],
       };
@@ -691,43 +670,49 @@ function displayedVariables(session) {
   const ids = session.snapshot.exercises.flatMap((exercise) => [
     exercise.variableId, ...(exercise.alternatives?.map((variant) => variant.variableId) ?? []),
   ]);
-  return ["run-speed", ...ids.filter(Boolean)];
+  return [...(session.snapshot.run.mode === "none" ? [] : ["run-speed"]), ...ids.filter(Boolean)];
 }
 
-function currentValue(state, id) {
-  return id === "pull-up-phase" ? state.settings.pullUpPhase : variable(state.settings.variables, id)?.value;
+function currentValue(state, id, programId) {
+  const settings = getProgramSettings(state, programId);
+  return id === "pull-up-phase" ? settings?.pullUpPhase : variable(settings?.variables ?? [], id)?.value;
 }
 
-function resolvedStatus(state, recommendation) {
+function resolvedStatus(state, recommendation, programId = DEFAULT_PROGRAM_ID) {
   const saved = state.suggestionStates[recommendation.id]?.status ?? recommendation.status;
-  return saved === "pending" && currentValue(state, recommendation.variableId) !== recommendation.from
+  return saved === "pending" && currentValue(state, recommendation.variableId, programId) !== recommendation.from
     ? "superseded" : saved;
 }
 
-export function listSuggestions(state) {
+export function listSuggestions(state, programId = selectedId(state)) {
   const fromSession = (session) => {
     const source = {sourceSessionId: session.id, sourceDate: session.trainingDate, sourceNumber: session.number, day: session.day};
     const revisions = (session.revisions ?? []).flatMap((rev) => rev.close.recommendations);
     const distinct = new Map([...revisions, ...session.close.recommendations].map((entry) => [entry.id, entry]));
-    return [...distinct.values()].map((entry) => ({...entry, ...source, status: resolvedStatus(state, entry)}));
+    return [...distinct.values()].map((entry) => ({...entry, ...source, status: resolvedStatus(state, entry, programId)}));
   };
   const suggestionFromWeek = ({sessionId, recommendation}) => {
     if (!recommendation) return [];
     const source = state.sessions.find(({id}) => id === sessionId);
     return [{
       ...recommendation, sourceSessionId: source?.id, sourceDate: source?.trainingDate,
-      sourceNumber: source?.number, day: source?.day, status: resolvedStatus(state, recommendation),
+      sourceNumber: source?.number, day: source?.day, status: resolvedStatus(state, recommendation, programId),
     }];
   };
-  const testSources = state.independentTests?.flatMap(({id, date, recommendation}) =>
+  const testSources = programId === DEFAULT_PROGRAM_ID ? state.independentTests?.flatMap(({id, date, recommendation}) =>
     recommendation ? [{
       ...recommendation, sourceTestId: id, sourceDate: date, day: "Pull", status: resolvedStatus(state, recommendation),
-    }] : []) ?? [];
-  return [...state.sessions.flatMap(fromSession), ...state.weekDecisions.flatMap(suggestionFromWeek), ...testSources];
+    }] : []) ?? [] : [];
+  return [
+    ...state.sessions.filter(session => sessionProgram(session) === programId).flatMap(fromSession),
+    ...state.weekDecisions.filter(decision => (decision.programId ?? DEFAULT_PROGRAM_ID) === programId)
+      .flatMap(suggestionFromWeek),
+    ...testSources,
+  ];
 }
 
-export function setVariable(state, id, updates, now = new Date()) {
-  const setting = variable(state.settings.variables, id);
+export function setVariable(state, id, updates, now = new Date(), programId = selectedId(state)) {
+  const setting = variable(getProgramSettings(state, programId)?.variables ?? [], id);
   if (!setting) throw new RangeError("Unknown variable.");
   const prior = structuredClone(setting);
   const mutable = ["value", "step", "availableKg", "availableCm"];
@@ -747,10 +732,13 @@ export function setVariable(state, id, updates, now = new Date()) {
     if (Object.hasOwn(updates, key)) setting[key] = structuredClone(updates[key]);
   }
   if (JSON.stringify(prior) !== JSON.stringify(setting)) {
-    state.variableHistory.push({variableId: id, before: prior, after: structuredClone(setting), date: now.toISOString()});
+    state.variableHistory.push({
+      variableId: id, before: prior, after: structuredClone(setting), date: now.toISOString(),
+      ...(programId === DEFAULT_PROGRAM_ID ? {} : {programId}),
+    });
   }
   if (prior.value !== setting.value) {
-    for (const suggestion of listSuggestions(state)) {
+    for (const suggestion of listSuggestions(state, programId)) {
       if (suggestion.variableId === id && suggestion.status === "superseded" && !state.suggestionStates[suggestion.id]) {
         state.suggestionStates[suggestion.id] = {status: "superseded", date: now.toISOString()};
       }
@@ -807,7 +795,9 @@ function recordPain(state, session) {
 }
 
 export function reconsiderSession(state, session, before, now = new Date()) {
-  const prior = state.sessions.filter((entry) => compareSessions(entry, session) < 0).sort(compareSessions);
+  const programId = sessionProgram(session);
+  const prior = state.sessions.filter((entry) => sessionProgram(entry) === programId
+    && compareSessions(entry, session) < 0).sort(compareSessions);
   const painChanged = JSON.stringify(before.actual.pain) !== JSON.stringify(session.actual.pain);
   const testsChanged = JSON.stringify(before.actual.tests) !== JSON.stringify(session.actual.tests)
     || JSON.stringify(before.actual.run) !== JSON.stringify(session.actual.run);
@@ -825,42 +815,58 @@ export function reconsiderSession(state, session, before, now = new Date()) {
   });
   session.close.blockedRules = blockedRules;
   for (const old of before.close.recommendations) {
-    if (!recommendations.some((entry) => sameChange(entry, old)) && resolvedStatus(state, old) === "pending") {
+    if (!recommendations.some((entry) => sameChange(entry, old)) && resolvedStatus(state, old, programId) === "pending") {
       state.suggestionStates[old.id] = {status: "superseded", date: now.toISOString()};
     }
   }
-  if (session.actual.run.status === "skipped") {
-    session.close.weeklyRun.knownBlocker = `Session #${session.number} was finished with a skipped run.`;
-  } else delete session.close.weeklyRun.knownBlocker;
+  const weekly = session.close.weeklyRun;
+  if (weekly && session.actual.run.status === "skipped") {
+    weekly.knownBlocker = `Session #${session.number} was finished with a skipped run.`;
+  } else if (weekly) delete weekly.knownBlocker;
   evaluateClosedWeeks(state, now);
+}
+
+export function buildSessionClose(state, session) {
+  const programId = sessionProgram(session);
+  const settings = getProgramSettings(state, programId);
+  const prior = state.sessions.filter((entry) => sessionProgram(entry) === programId
+    && compareSessions(entry, session) < 0).sort(compareSessions);
+  const previous = prior.findLast((entry) => entry.day === session.day);
+  const priorIds = new Set(prior.map(({id}) => id));
+  const earlierSuggestions = listSuggestions(state, programId).filter((entry) =>
+    priorIds.has(entry.sourceSessionId) && entry.day === session.day && ["pending", "declined", "superseded"].includes(entry.status));
+  let anchor = programAnchor(state, programId);
+  if (!anchor) {
+    anchor = session.trainingDate;
+    if (programId === DEFAULT_PROGRAM_ID) state.anchorDate = anchor;
+    else settings.anchorDate = anchor;
+  }
+  const week = weekOf(anchor, session.trainingDate);
+  const previousClosedWeek = state.weekDecisions.filter((decision) => decision.week < week
+    && (decision.programId ?? DEFAULT_PROGRAM_ID) === programId)
+    .sort((a, b) => a.week - b.week).at(-1);
+  recordPain(state, session);
+  const openPainReports = state.painReports.filter((report) => !report.settledDate);
+  const {recommendations, blockedRules} = sessionDecisions(session, prior, state.painReports);
+  const hasRuns = programId === DEFAULT_PROGRAM_ID || session.snapshot.program.runEnabled;
+  const weeklyRun = {week, anchorDate: anchor, statusAtClose: "pending"};
+  if (session.actual.run.status === "skipped") weeklyRun.knownBlocker = `Session #${session.number} was finished with a skipped run.`;
+  return structuredClone({
+    variables: settings.variables, recommendations, blockedRules, earlierSuggestions,
+    displayedVariableIds: displayedVariables(session), previousSession: previousSessionView(previous),
+    ...(hasRuns ? {weeklyRun} : {}),
+    context: {
+      weekNumber: week, weekInCycle: ((week - 1) % 4) + 1, testWeek: hasRuns && week % 4 === 0,
+      latestTests: latestTestResults(state, session), selectedScoreStandard: state.settings.selectedScoreStandard,
+      previousClosedWeekRunDecision: previousClosedWeek ?? null, openPainReports,
+    },
+  });
 }
 
 export function finishSession(state, now = new Date()) {
   const session = state.draft;
   if (!session) return null;
-  const prior = [...state.sessions].filter((entry) => compareSessions(entry, session) < 0).sort(compareSessions);
-  const previous = prior.findLast((entry) => entry.day === session.day);
-  const priorIds = new Set(prior.map(({id}) => id));
-  const earlierSuggestions = listSuggestions(state).filter((entry) =>
-    priorIds.has(entry.sourceSessionId) && entry.day === session.day && ["pending", "declined", "superseded"].includes(entry.status));
-  if (!state.anchorDate) state.anchorDate = session.trainingDate;
-  const week = weekOf(state.anchorDate, session.trainingDate);
-  const previousClosedWeek = state.weekDecisions.filter((decision) => decision.week < week)
-    .sort((a, b) => a.week - b.week).at(-1);
-  recordPain(state, session);
-  const openPainReports = state.painReports.filter((report) => !report.settledDate);
-  const {recommendations, blockedRules} = sessionDecisions(session, prior, state.painReports);
-  const weeklyRun = {week, anchorDate: state.anchorDate, statusAtClose: "pending"};
-  if (session.actual.run.status === "skipped") weeklyRun.knownBlocker = `Session #${session.number} was finished with a skipped run.`;
-  session.close = structuredClone({
-    variables: state.settings.variables, recommendations, blockedRules, earlierSuggestions,
-    displayedVariableIds: displayedVariables(session), previousSession: previousSessionView(previous), weeklyRun,
-    context: {
-      weekNumber: week, weekInCycle: ((week - 1) % 4) + 1, testWeek: week % 4 === 0,
-      latestTests: latestTestResults(state, session), selectedScoreStandard: state.settings.selectedScoreStandard,
-      previousClosedWeekRunDecision: previousClosedWeek ?? null, openPainReports,
-    },
-  });
+  session.close = buildSessionClose(state, session);
   session.status = "finished";
   session.finishedAt = now.toISOString();
   state.sessions.push(session);

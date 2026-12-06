@@ -1,3 +1,5 @@
+import { editionLanguage, t } from "./i18n.js";
+
 const DB_NAME = "workout-tracker";
 const STORE = "tracker";
 const KEY = "state";
@@ -10,14 +12,15 @@ export class StaleStateError extends Error {
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(editionLanguage() === "zh-CN" ? DB_NAME + "-zh-CN" : DB_NAME, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("Close other workout tracker tabs to open the saved data."));
+    request.onblocked = () => reject(new Error(t("Close other workout tracker tabs to open the saved data.",
+      "请关闭其他训练记录标签页，再打开已保存的数据。")));
   });
 }
 

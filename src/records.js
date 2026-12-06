@@ -1,6 +1,8 @@
-import { createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
+import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
+import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 
 const FORMAT = "workout-tracker-backup";
+const WORKOUT_TRANSFER = "workout-tracker-session";
 const VERSION = 1;
 const VARIABLES = new Map(createState().settings.variables.map((entry) => [entry.id, entry]));
 const TEST_UNITS = new Map([["run-1000m", "s"], ["pull-ups", "reps"], ["long-jump", "cm"], ["sprint-50m", "s"]]);
@@ -36,18 +38,20 @@ function range(value, check = count) {
     && optional(value.aim, aim => check(aim) && aim >= value.min && aim <= value.max);
 }
 
-function setting(value) {
-  const expected = VARIABLES.get(value.id);
-  return expected && text(value.name) && value.unit === expected.unit && value.basis === expected.basis
+function setting(value, rules = VARIABLES) {
+  const expected = rules.get(value.id);
+  return expected && text(value.name) && value.name === expected.name && value.unit === expected.unit && value.basis === expected.basis
     && optional(value.value, value.unit === "kg" ? number : positive) && value.value !== undefined
+    && optional(value.catalogKey, key => key === expected.key)
     && optional(value.step, positive)
     && optional(value.availableKg, list => Array.isArray(list) && list.every(number) && unique(list))
     && optional(value.availableCm, list => Array.isArray(list) && list.every(positive) && unique(list));
 }
 
-function settings(variables) {
-  records(variables, setting, "variable units or values");
-  requireRecord(variables.length === VARIABLES.size && unique(variables.map(value => value.id)), "variable IDs");
+function settings(variables, rules = VARIABLES) {
+  records(variables, value => setting(value, rules), "variable units or values");
+  requireRecord(unique(variables.map(value => value.id)) && (rules === VARIABLES
+    ? variables.length === VARIABLES.size : variables.some(value => value.id === "run-speed")), "variable IDs");
 }
 
 function load(value, units = ["kg", "lb"]) {
@@ -159,27 +163,40 @@ function actualMeasurements(actual, snapshot) {
   records(actual.tests, testAttempt, "test attempts");
 }
 
-function validateSnapshot(snapshot) {
+function validateSnapshot(snapshot, program, rules, catalogue) {
   requireRecord(object(snapshot) && [1, 2, 3].includes(snapshot.pullUpPhase), "session plan snapshot");
-  settings(snapshot.variables);
+  settings(snapshot.variables, rules);
+  const ids = new Set(snapshot.variables.map(row => row.id));
+  if (program) requireRecord(object(snapshot.program) && snapshot.program.id === program.id && text(snapshot.program.name)
+    && ordinal(snapshot.program.version) && bool(snapshot.program.runEnabled)
+    && (snapshot.program.key == null ? snapshot.program.version <= program.version
+      : snapshot.program.key === program.key), "program snapshot");
   const run = snapshot.run;
-  requireRecord(object(run) && ["intervals", "test"].includes(run.mode) && number(run.inclinePct), "run plan");
+  requireRecord(object(run) && (program && run.mode === "none"
+    || ["intervals", "test"].includes(run.mode) && number(run.inclinePct)), "run plan");
   records(run.segments, segment => text(segment.id) && ["warm-up", "interval", "recovery", "cool-down", "test"].includes(segment.kind)
     && metrics(segment, ["distanceM", "speedKmh", "inclinePct", "durationS", "approxSpeedKmh"], ["ordinal"])
     && optional(segment.speedRangeKmh, value => range(value, number))
     && optional(segment.durationRangeS, value => range(value, number)), "planned run segments");
-  requireRecord(unique(run.segments.map(item => item.id)) && run.segments.length > 0, "planned run IDs");
+  requireRecord(unique(run.segments.map(item => item.id)) && (run.mode === "none"
+    ? run.segments.length === 0 : run.segments.length > 0), "planned run IDs");
   records(snapshot.exercises, plan => text(plan.id) && text(plan.name) && text(plan.equipment) && ordinal(plan.setCount)
-    && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => VARIABLES.has(id))
+    && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => ids.has(id))
     && optional(plan.target, target => load(target, ["kg", "cm", "s"]))
-    && optional(plan.instruction, text), "exercise prescriptions");
-  requireRecord(unique(snapshot.exercises.map(item => item.id)) && snapshot.exercises.length > 0, "planned exercise IDs");
+    && optional(plan.instruction, string), "exercise prescriptions");
+  requireRecord(unique(snapshot.exercises.map(item => item.id))
+    && (snapshot.exercises.length > 0 || program && run.mode !== "none"), "planned exercise IDs");
   for (const plan of snapshot.exercises) {
+    if (program) {
+      const source = catalogue.get(plan.id);
+      requireRecord(source && source.name === plan.name && (source.load ? plan.variableId === plan.id : plan.variableId == null)
+        && optional(plan.catalogKey, key => key === source.key), "program snapshot exercise reference");
+    }
     records(plan.sets, (set) => text(set.id) && ordinal(set.ordinal), "planned set values");
     requireRecord(plan.sets.length === plan.setCount && unique(plan.sets.map(set => set.id))
       && plan.sets.every((set, index) => set.ordinal === index + 1), "planned set IDs");
     if (plan.alternatives != null) records(plan.alternatives, option =>
-      text(option.name) && text(option.equipment) && VARIABLES.has(option.variableId)
+      text(option.name) && text(option.equipment) && ids.has(option.variableId)
       && optional(option.instruction, text), "exercise alternatives");
     if (plan.substitutions != null) records(plan.substitutions, option =>
       text(option.name) && text(option.instruction), "exercise substitutions");
@@ -193,12 +210,12 @@ function painReport(report, sessions) {
     && optional(report.settledDate, date => calendarDate(date) && date >= report.sourceDate);
 }
 
-function recommendation(entry) {
-  return text(entry.id) && (VARIABLES.has(entry.variableId) || entry.variableId === "pull-up-phase")
+function recommendation(entry, rules = VARIABLES) {
+  return text(entry.id) && (rules.has(entry.variableId) || entry.variableId === "pull-up-phase")
     && optional(entry.from, number) && entry.from !== undefined && number(entry.to)
     && DECISION_STATUSES.includes(entry.status) && text(entry.evidence)
     && optional(entry.delta, Number.isFinite)
-    && optional(entry.unit, unit => unit === VARIABLES.get(entry.variableId)?.unit)
+    && optional(entry.unit, unit => unit === rules.get(entry.variableId)?.unit)
     && optional(entry.nextWorkout, string);
 }
 
@@ -208,19 +225,24 @@ function decision(entry) {
     && text(entry.evidence) && optional(entry.recommendation, value => object(value) && recommendation(value));
 }
 
-function sessionClose(close, sessions) {
+const snapshotProgramId = session => session?.snapshot?.program?.id ?? DEFAULT_PROGRAM_ID;
+
+function sessionClose(close, sessions, program, rules) {
   requireRecord(object(close), "closing summary");
-  settings(close.variables);
-  records(close.recommendations, recommendation, "recommendations");
-  records(close.earlierSuggestions, entry => recommendation(entry)
+  settings(close.variables, rules);
+  const ids = new Set(close.variables.map(row => row.id));
+  const matchingProgram = record => snapshotProgramId(record) === (program?.id ?? DEFAULT_PROGRAM_ID);
+  records(close.recommendations, entry => recommendation(entry, rules), "recommendations");
+  records(close.earlierSuggestions, entry => recommendation(entry, rules)
     && sessions.get(entry.sourceSessionId)?.number === entry.sourceNumber
-    && sessions.get(entry.sourceSessionId)?.trainingDate === entry.sourceDate, "earlier recommendations");
-  records(close.blockedRules, entry => VARIABLES.has(entry.id) && text(entry.text), "blocked progression rules");
-  requireRecord(Array.isArray(close.displayedVariableIds) && close.displayedVariableIds.every(id => VARIABLES.has(id)), "displayed variable IDs");
+    && sessions.get(entry.sourceSessionId)?.trainingDate === entry.sourceDate
+    && matchingProgram(sessions.get(entry.sourceSessionId)), "earlier recommendations");
+  records(close.blockedRules, entry => ids.has(entry.id) && text(entry.text), "blocked progression rules");
+  requireRecord(Array.isArray(close.displayedVariableIds) && close.displayedVariableIds.every(id => ids.has(id)), "displayed variable IDs");
   const weekly = close.weeklyRun;
-  requireRecord(object(weekly) && ordinal(weekly.week) && calendarDate(weekly.anchorDate)
+  requireRecord((program && weekly == null) || (object(weekly) && ordinal(weekly.week) && calendarDate(weekly.anchorDate)
     && text(weekly.statusAtClose) && optional(weekly.decision, decision)
-    && optional(weekly.recommendation, entry => object(entry) && recommendation(entry)), "weekly run decision");
+    && optional(weekly.recommendation, entry => object(entry) && recommendation(entry))), "weekly run decision");
   const context = close.context;
   requireRecord(object(context) && [1, 2, 3, 4].includes(context.weekInCycle) && bool(context.testWeek)
     && optional(context.weekNumber, ordinal)
@@ -231,7 +253,7 @@ function sessionClose(close, sessions) {
   const previous = close.previousSession;
   if (previous != null) {
     const source = sessions.get(previous.sessionId);
-    requireRecord(object(previous) && source && source.status === "finished" && source.number === previous.number
+    requireRecord(object(previous) && source && matchingProgram(source) && source.status === "finished" && source.number === previous.number
       && source.trainingDate === previous.trainingDate && ordinal(previous.revision) && previous.revision <= source.revision
       && optional(previous.runStatus, status => RUN_STATUSES.includes(status)), "previous session reference");
     records(previous.intervals, runEntry, "previous run intervals");
@@ -239,10 +261,14 @@ function sessionClose(close, sessions) {
   }
 }
 
-function validateSession(session, sessions, status) {
+function validateSession(session, sessions, status, programs, customRules, catalogue) {
   requireRecord(session.status === status && DAYS.includes(session.day) && calendarDate(session.trainingDate)
-    && timestamp(session.startedAt) && text(session.timeZone) && text(session.planVersion) && ordinal(session.revision), "session identity");
-  validateSnapshot(session.snapshot);
+    && timestamp(session.startedAt) && text(session.timeZone) && text(session.planVersion) && ordinal(session.revision)
+    && optional(session.transferId, validTransferId), "session identity");
+  const program = session.snapshot?.program && programs.get(session.snapshot.program.id);
+  requireRecord(!session.snapshot?.program || program, "session program reference");
+  const rules = program ? customRules : VARIABLES;
+  validateSnapshot(session.snapshot, program, rules, catalogue);
   actualMeasurements(session.actual, session.snapshot);
   records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
     && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
@@ -251,7 +277,7 @@ function validateSession(session, sessions, status) {
     && session.editHistory.every((entry, index) => entry.revision === index + 2), "historical edit revisions");
   if (status === "finished") {
     requireRecord(timestamp(session.finishedAt), "session finish timestamp");
-    sessionClose(session.close, sessions);
+    sessionClose(session.close, sessions, program, rules);
   } else {
     requireRecord(session.finishedAt == null && session.close == null && session.revision === 1, "unfinished session status");
   }
@@ -260,7 +286,7 @@ function validateSession(session, sessions, status) {
   requireRecord(revisions.length === session.revision - 1 && revisions.every((entry, index) => entry.revision === index + 1), "preserved revision sequence");
   for (const revision of revisions) {
     actualMeasurements(revision.actual, session.snapshot);
-    sessionClose(revision.close, sessions);
+    sessionClose(revision.close, sessions, program, rules);
   }
   if (session.inputs != null) {
     requireRecord(object(session.inputs) && Object.values(session.inputs).every(string), "draft input text");
@@ -287,15 +313,55 @@ function validateSession(session, sessions, status) {
   }
 }
 
+function programRules(state) {
+  const customs = state.customExercises ?? [];
+  records(customs, entry => /^custom-[1-9]\d*$/.test(entry.id) && text(entry.name) && entry.name.length <= 80
+    && optional(entry.key, text)
+    && string(entry.instruction) && entry.instruction.length <= 240
+    && bool(entry.weighted) && ((entry.weighted && entry.equipment === "Weights"
+      && Array.isArray(entry.load) && entry.load.length === 2 && entry.load[0] === "kg" && entry.load[1] === "per hand")
+      || (!entry.weighted && entry.equipment === "Bodyweight" && entry.load === null))
+    && Array.isArray(entry.days) && entry.days.length === DAYS.length && DAYS.every(day => entry.days.includes(day))
+    && ordinal(entry.sets) && ordinal(entry.repsMin) && ordinal(entry.repsMax) && entry.repsMax >= entry.repsMin
+    && count(entry.restMinS) && count(entry.restMaxS) && entry.restMaxS >= entry.restMinS, "custom exercise catalog");
+  requireRecord(unique(customs.map(entry => entry.id)), "unique custom exercise IDs");
+  requireRecord(unique(customs.map(entry => entry.key).filter(Boolean)), "unique custom exercise keys");
+  const catalogue = exerciseCatalog(state);
+  requireRecord(unique(catalogue.map(entry => entry.name.trim().toLowerCase())), "unique exercise names");
+  const rules = new Map([["run-speed", VARIABLES.get("run-speed")], ...catalogue.flatMap(({id, name, key, load}) =>
+    load ? [[id, {name, key, unit: load[0], basis: load[1]}]] : [])]);
+  const list = state.programs ?? [];
+  records(list, program => /^program-[1-9]\d*$/.test(program.id) && text(program.name)
+    && ordinal(program.version) && program.pullUpPhase === 1 && optional(program.key, text)
+    && optional(program.anchorDate, calendarDate), "custom program profiles");
+  requireRecord(unique(list.map(program => program.id)), "unique program IDs");
+  requireRecord(unique(list.map(program => program.key).filter(Boolean)), "unique program keys");
+  for (const program of list) {
+    try { validateProgramDays(program.days, catalogue); }
+    catch { requireRecord(false, "custom program days"); }
+    settings(program.variables, rules);
+    const programmed = Object.values(program.days).flatMap(day => day.exercises.map(slot => slot.catalogId));
+    const ids = new Set(program.variables.map(variable => variable.id));
+    requireRecord(programmed.every(id => !rules.has(id) || ids.has(id)), "program variable assignments");
+  }
+  return {
+    programs: new Map(list.map(program => [program.id, program])),
+    rules, catalogue: new Map(catalogue.map(entry => [entry.id, entry])),
+  };
+}
+
 function validateState(state) {
   requireRecord(object(state) && object(state.settings) && object(state.settings.variants)
     && [1, 2, 3].includes(state.settings.pullUpPhase) && optional(state.settings.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(state.settings.theme, theme => ["dark", "light"].includes(theme))
     && optional(state.settings.loadUnit, unit => ["kg", "lb"].includes(unit))
+    && optional(state.settings.language, language => ["en", "zh-CN"].includes(language))
     && optional(state.settings.onboardingComplete, bool)
     && ["flat-bench", "chest-press"].includes(state.settings.variants.chest)
     && ["back-squat", "goblet-squat"].includes(state.settings.variants.squat), "plan settings");
   settings(state.settings.variables);
+  const {programs, rules, catalogue} = programRules(state);
+  requireRecord(optional(state.settings.programId, id => id === DEFAULT_PROGRAM_ID || programs.has(id)), "selected program");
   requireRecord(Array.isArray(state.sessions) && optional(state.draft, object) && object(state.suggestionStates)
     && ordinal(state.nextSessionNumber) && optional(state.anchorDate, calendarDate), "workout index");
   requireRecord(state.pausedDrafts === undefined || Array.isArray(state.pausedDrafts), "paused workouts");
@@ -306,13 +372,19 @@ function validateState(state) {
       && session.number < state.nextSessionNumber && !sessions.has(session.id), "unique session IDs");
     sessions.set(session.id, session);
   }
-  for (const session of state.sessions) validateSession(session, sessions, "finished");
-  for (const session of drafts) validateSession(session, sessions, "draft");
-  if (state.sessions.length) requireRecord(calendarDate(state.anchorDate), "training cycle anchor");
+  requireRecord(unique([...sessions.values()].map(session => session.transferId).filter(Boolean)), "unique workout transfer IDs");
+  for (const session of state.sessions) {
+    validateSession(session, sessions, "finished", programs, rules, catalogue);
+    const program = snapshotProgramId(session);
+    requireRecord(calendarDate(program === DEFAULT_PROGRAM_ID ? state.anchorDate : programs.get(program)?.anchorDate), "training cycle anchor");
+  }
+  for (const session of drafts) validateSession(session, sessions, "draft", programs, rules, catalogue);
   records(state.painReports, entry => text(entry.id) && painReport(entry, sessions), "pain report links");
   requireRecord(unique(state.painReports.map(({id}) => id)), "unique pain report IDs");
   records(state.weekDecisions, entry => ordinal(entry.week) && decision(entry)
-    && optional(entry.sessionId, id => sessions.get(id)?.status === "finished"), "weekly decisions");
+    && optional(entry.programId, id => programs.has(id))
+    && optional(entry.sessionId, id => sessions.get(id)?.status === "finished"
+      && snapshotProgramId(sessions.get(id)) === (entry.programId ?? DEFAULT_PROGRAM_ID)), "weekly decisions");
   records(state.baselineTests, testSummary, "baseline test results");
   records(state.independentTests, entry => {
     if (!text(entry.id) || !calendarDate(entry.date)
@@ -332,11 +404,14 @@ function validateState(state) {
   ].map(({id}) => id));
   requireRecord(Object.entries(state.suggestionStates).every(([id, entry]) => knownRecommendations.has(id)
     && object(entry) && DECISION_STATUSES.includes(entry.status) && timestamp(entry.date)), "recommendation decision links");
-  records(state.variableHistory, entry => timestamp(entry.date) && (
-    entry.variableId === "pull-up-phase" ? [1, 2, 3].includes(entry.before) && [1, 2, 3].includes(entry.after)
-      : object(entry.before) && object(entry.after) && setting(entry.before) && setting(entry.after)
-        && entry.before.id === entry.variableId && entry.after.id === entry.variableId
-  ), "variable changes");
+  records(state.variableHistory, entry => {
+    const applicable = entry.programId == null ? VARIABLES : rules;
+    return timestamp(entry.date) && optional(entry.programId, id => programs.has(id)) && (
+      entry.variableId === "pull-up-phase" ? [1, 2, 3].includes(entry.before) && [1, 2, 3].includes(entry.after)
+        : object(entry.before) && object(entry.after) && setting(entry.before, applicable) && setting(entry.after, applicable)
+          && entry.before.id === entry.variableId && entry.after.id === entry.variableId
+    );
+  }, "variable changes");
   return state;
 }
 
@@ -371,6 +446,75 @@ export function replaceState(state, restored) {
 
 export function resetState(state) {
   return replaceContents(state, createState());
+}
+
+function validTransferId(id) {
+  return text(id) && id.length <= 255 && !/\s/.test(id);
+}
+
+function transferId(session) {
+  return session.transferId ?? `legacy:${session.id}:${session.startedAt}:${session.timeZone}:${session.day}`;
+}
+
+export function encodeWorkoutTransfer(session) {
+  requireRecord(session?.status === "finished" && validTransferId(transferId(session)), "finished workout transfer");
+  return JSON.stringify({format: WORKOUT_TRANSFER, version: VERSION, sourceId: transferId(session), session}, null, 2) + "\n";
+}
+
+export function importWorkoutTransfer(state, json) {
+  const envelope = parseJSON(json);
+  requireRecord(object(envelope) && envelope.format === WORKOUT_TRANSFER && envelope.version === VERSION
+    && validTransferId(envelope.sourceId), "workout transfer version or ID");
+  const source = envelope.session;
+  requireRecord(object(source) && source.status === "finished" && source.id === `session-${source.number}`
+    && ordinal(source.number) && ordinal(source.revision) && timestamp(source.finishedAt)
+    && envelope.sourceId === transferId(source), "finished workout transfer");
+  if ([...state.sessions, ...(state.pausedDrafts ?? []), ...(state.draft ? [state.draft] : [])]
+    .some(session => transferId(session) === envelope.sourceId)) return null;
+  const {programs, rules, catalogue} = programRules(state);
+  const originProgram = source.snapshot?.program;
+  const program = originProgram && programs.get(originProgram.id);
+  if (originProgram && !(program && (originProgram.key
+    ? originProgram.key === program.key : originProgram.name === program.name))) {
+    throw new RangeError("Restore a backup that includes this workout’s program before importing the workout.");
+  }
+  const variableRules = program ? rules : VARIABLES;
+  validateSnapshot(source.snapshot, program, variableRules, catalogue);
+  actualMeasurements(source.actual, source.snapshot);
+  const validateTransferClose = close => {
+    requireRecord(object(close), "transferred closing variables");
+    settings(close.variables, variableRules);
+  };
+  validateTransferClose(source.close);
+  records(source.revisions ?? [], revision => {
+    actualMeasurements(revision.actual, source.snapshot);
+    validateTransferClose(revision.close);
+    return ordinal(revision.revision);
+  }, "transferred revisions");
+
+  const next = structuredClone(state);
+  const number = next.nextSessionNumber++;
+  const session = {
+    ...source, id: `session-${number}`, number, transferId: envelope.sourceId,
+    close: null,
+  };
+  session.close = buildSessionClose(next, session);
+  session.close.variables = source.close.variables;
+  if (source.revisions?.length) session.revisions = source.revisions.map(revision => {
+    const historical = {...next, painReports: next.painReports.filter(item => item.sourceSessionId !== session.id)};
+    const close = buildSessionClose(historical, {...session, actual: revision.actual, revision: revision.revision});
+    close.variables = revision.close.variables;
+    close.recommendations = close.recommendations.map(entry => ({
+      ...entry, id: `${entry.id}-imported-r${revision.revision}`, status: "superseded",
+    }));
+    return {...revision, close};
+  });
+  next.sessions.push(session);
+  next.sessions.sort((a, b) => a.trainingDate.localeCompare(b.trainingDate)
+    || Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.number - b.number);
+  validateState(next);
+  replaceContents(state, next);
+  return session;
 }
 
 function auditChanges(before, after, path = "actual") {

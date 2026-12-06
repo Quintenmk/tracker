@@ -1,5 +1,7 @@
 import { h } from "./dom.js";
+import { t } from "./i18n.js";
 import { listTestResults, localDate } from "./model.js";
+import { term } from "./terms.js";
 
 const DAY_MS = 86400000;
 const closed = set => set?.status === "completed" || set?.status === "modified";
@@ -122,7 +124,7 @@ export function summarizeProgress(state, today = localDate()) {
     const number = session.number;
     const target = session.snapshot.variables.find(variable => variable.id === "run-speed")?.value;
     const actual = intervalSpeed(session);
-    runs.push({ date, number, target: measured(target) ? target : null, actual });
+    if (session.snapshot.run.mode !== "none") runs.push({ date, number, target: measured(target) ? target : null, actual });
     const entries = new Map(session.actual.exercises.map(entry => [entry.exerciseId, entry]));
     for (const plan of session.snapshot.exercises) {
       const row = exerciseObservation(session, plan, entries.get(plan.id));
@@ -149,7 +151,7 @@ function shape(name, attributes, children = []) {
 }
 
 function formatValue(value, unit, basis) {
-  return [value, unit, basis].filter(item => item != null && item !== "").join(" ");
+  return [value, term(unit), term(basis)].filter(item => item != null && item !== "").join(" ");
 }
 
 function chart(title, unit, basis, rows) {
@@ -163,7 +165,9 @@ function chart(title, unit, basis, rows) {
   const x = index => plotted.length === 1 ? width / 2 : margin + index * (width - margin * 2) / (plotted.length - 1);
   const y = value => high === low ? height / 2 : (height - margin) - (value - low) * (height - margin * 2) / (high - low);
   const coordinates = plotted.map((row, index) => [x(index), y(row.value)]);
-  const label = `${title}. Latest ${formatValue(plotted.at(-1).value, unit, basis)}.`;
+  const heading = term(title);
+  const latest = formatValue(plotted.at(-1).value, unit, basis);
+  const label = t(`${heading}. Latest ${latest}.`, `${heading}，最新记录为 ${latest}。`);
   const trend = shape("svg", {
     class: "progress-chart", viewBox: `0 0 ${width} ${height}`, width: "100%", height: "auto",
     role: "img", "aria-label": label
@@ -178,13 +182,13 @@ function chart(title, unit, basis, rows) {
   );
   const summary = plotted.length === 1
     ? `${plotted[0].date} · ${formatValue(plotted[0].value, unit, basis)}`
-    : `${plotted[0].date} to ${plotted.at(-1).date} · ${formatValue(low, unit, basis)} to ${formatValue(high, unit, basis)}`;
+    : `${plotted[0].date} ${t("to", "至")} ${plotted.at(-1).date} · ${formatValue(low, unit, basis)} ${t("to", "至")} ${formatValue(high, unit, basis)}`;
   return h("figure", { className: "progress-figure" }, h("figcaption", {},
-    h("h3", {}, title), h("small", { className: "muted" }, summary)), trend);
+    h("h3", {}, heading), h("small", { className: "muted" }, summary)), trend);
 }
 
 function dataTable(caption, headings, rows) {
-  return h("details", {}, h("summary", {}, "View recorded values"),
+  return h("details", {}, h("summary", {}, t("View recorded values", "查看记录")),
     h("div", { className: "progress-table", style: "overflow-x:auto" },
       h("table", {}, h("caption", {}, caption),
         h("thead", {}, h("tr", {}, headings.map(label => h("th", { scope: "col" }, label)))),
@@ -203,23 +207,24 @@ function exerciseCharts({ name, rows }) {
     }
   }
   return [
-    !seriesByMetric.size && h("p", { className: "muted" }, "No complete measurements for this exercise yet."),
+    !seriesByMetric.size && h("p", { className: "muted" }, t("No complete measurements for this exercise yet.", "这个动作还没有完整记录。")),
     [...seriesByMetric.values()].map(({ label, unit, basis, points }) =>
       chart(label, unit, basis, points)),
-    dataTable(name, ["Workout", "Recorded values"], rows.map(row => [
+    dataTable(term(name), [term("Workout"), t("Recorded values", "记录值")], rows.map(row => [
       `${row.date} · #${row.number}`,
-      h("div", {}, row.metrics.map(metric => h("div", {}, `${metric.label} · ${formatValue(metric.value, metric.unit, metric.basis)}`)),
-        row.issue && h("small", { className: "muted" }, row.issue))
+      h("div", {}, row.metrics.map(metric => h("div", {}, `${term(metric.label)} · ${formatValue(metric.value, metric.unit, metric.basis)}`)),
+        row.issue && h("small", { className: "muted" }, term(row.issue)))
     ]))
   ];
 }
 
 function exerciseSection(exercises) {
-  const output = h("div", {}, exercises.length ? exerciseCharts(exercises[0]) : h("p", { className: "muted" }, "Finish a workout to see exercise trends."));
-  const selector = exercises.length ? h("label", { className: "field" }, "Exercise", h("select", {
+  const output = h("div", {}, exercises.length ? exerciseCharts(exercises[0])
+    : h("p", { className: "muted" }, t("Finish a workout to see exercise trends.", "完成一次训练后即可查看动作趋势。")));
+  const selector = exercises.length ? h("label", { className: "field" }, t("Exercise", "动作"), h("select", {
     onChange: event => output.replaceChildren(...exerciseCharts(exercises[Number(event.target.value)]).flat().filter(Boolean))
-  }, exercises.map(({ name }, index) => h("option", { value: String(index) }, name)))) : null;
-  return h("section", { className: "card" }, h("h2", {}, "Exercise trends"), selector, output);
+  }, exercises.map(({ name }, index) => h("option", { value: String(index) }, term(name))))) : null;
+  return h("section", { className: "card" }, h("h2", {}, t("Exercise trends", "动作趋势")), selector, output);
 }
 
 function runSection(runs) {
@@ -227,14 +232,14 @@ function runSection(runs) {
     const rows = runs.filter(row => row[key] != null).map(row => ({ date: row.date, value: row[key] }));
     return rows.length ? chart(label, "km/h", null, rows) : null;
   };
-  return h("section", { className: "card" }, h("h2", {}, "Run speed"),
+  return h("section", { className: "card" }, h("h2", {}, term("Run speed")),
     series("Planned run speed", "target"),
     series("Recorded speed across all four intervals", "actual"),
-    runs.length ? dataTable("Run speed by workout", ["Workout", "Target", "Recorded"], runs.map(row => [
+    runs.length ? dataTable(t("Run speed by workout", "各次训练的跑速"), [term("Workout"), t("Target", "目标"), t("Recorded", "实际记录")], runs.map(row => [
       `${row.date} · #${row.number}`,
-      row.target == null ? "Not set" : formatValue(row.target, "km/h"),
-      row.actual == null ? "No uniform completed interval result" : formatValue(row.actual, "km/h")
-    ])) : h("p", { className: "muted" }, "Finish a workout to see your run speed."));
+      row.target == null ? term("Not set") : formatValue(row.target, "km/h"),
+      row.actual == null ? t("No uniform completed interval result", "没有四组完整且跑速一致的记录") : formatValue(row.actual, "km/h")
+    ])) : h("p", { className: "muted" }, t("Finish a workout to see your run speed.", "完成一次训练后即可查看跑速。")));
 }
 
 function testsSection(tests, standard) {
@@ -243,27 +248,27 @@ function testsSection(tests, standard) {
     const rows = tests.filter(test => test.name === name);
     return chart(name, rows[0].unit, null, rows);
   });
-  return h("section", { className: "card" }, h("h2", {}, "Fitness tests"),
+  return h("section", { className: "card" }, h("h2", {}, t("Fitness tests", "体能测试")),
     tests.length ? [
-      standard && h("p", { className: "muted" }, `Score standard · ${standard}`),
+      standard && h("p", { className: "muted" }, `${t("Score standard", "评分标准")} · ${term(standard)}`),
       charts,
-      dataTable("Fitness test results", ["Date", "Result", ...(standard ? ["Score"] : [])],
+      dataTable(t("Fitness test results", "体能测试成绩"), [t("Date", "日期"), t("Result", "成绩"), ...(standard ? [t("Score", "分数")] : [])],
         tests.map(test => [
-          test.date, `${test.name} · ${formatValue(test.value, test.unit)}`,
-          ...(standard ? [test.score == null ? test.grade ?? "Not scored" : `${test.score} · ${test.grade}`] : [])
+          test.date, `${term(test.name)} · ${formatValue(test.value, test.unit)}`,
+          ...(standard ? [test.score == null ? term(test.grade ?? "Not scored") : `${test.score} · ${term(test.grade)}`] : [])
         ]))
-    ] : h("p", { className: "muted" }, "No tests recorded yet."));
+    ] : h("p", { className: "muted" }, t("No tests recorded yet.", "暂未记录体能测试。")));
 }
 
 export function renderProgress(state) {
   const { consistency, exercises, runs, tests } = summarizeProgress(state);
-  return h("div", {}, h("h1", {}, "Progress"),
-    h("section", { className: "card" }, h("h2", {}, "Consistency"),
+  return h("div", {}, h("h1", {}, t("Progress", "训练进展")),
+    h("section", { className: "card" }, h("h2", {}, t("Consistency", "训练规律")),
       h("ul", {}, [
-        `${consistency.thisWeek} training days this week`,
-        `${consistency.streak} consecutive plan weeks with at least 3 training days`,
-        `${consistency.last28Days} training days in the last 28 days`,
-        `${consistency.totalFinished} finished workouts`
+        t(`${consistency.thisWeek} training days this week`, `本周已训练 ${consistency.thisWeek} 天`),
+        t(`${consistency.streak} consecutive plan weeks with at least 3 training days`, `已连续 ${consistency.streak} 周每周训练至少 3 天`),
+        t(`${consistency.last28Days} training days in the last 28 days`, `过去 28 天共训练 ${consistency.last28Days} 天`),
+        t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
     exerciseSection(exercises), runSection(runs), testsSection(tests, state.settings.selectedScoreStandard));
 }
