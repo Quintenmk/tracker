@@ -1,4 +1,4 @@
-const RELEASE = "edf6d38634461803";
+const RELEASE = "57e207682a54bd71";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
@@ -11,6 +11,7 @@ const APP_SHELL = [
   "./src/gym-scene.js", "./src/gym-equipment.js", "./src/gym-layout.js", "./src/gym-guide.js",
   "./src/chest-press.js", "./src/chest-station.js",
   "./src/gym-motion.js",
+  "./src/equipment-profiles.js", "./src/equipment-selection.js", "./src/equipment-control.js", "./src/gym-replay.js",
   "./src/live-effort.js", "./src/live-station.js",
   "./src/logger.js", "./src/format.js", "./src/timer.js", "./src/progress.js", "./src/records.js", "./src/history.js", "./src/info.js",
   "./src/i18n.js", "./src/terms.js", "./src/exercise-zh.js", "./src/programs.js", "./src/workouts.js", "./src/workout-ui.js"

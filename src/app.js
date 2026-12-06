@@ -10,6 +10,8 @@ import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./
 import { renderLogger } from "./logger.js";
 import { gymScene } from "./gym-scene.js";
 import { renderGymGuide } from "./gym-guide.js";
+import { renderGymReplay } from "./gym-replay.js";
+import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js";
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
 import { CHEST_STACK_IDS, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
 import {
@@ -43,7 +45,10 @@ let pocketedPage = null;
 let approachMachine;
 let workoutPlace;
 let workoutPose;
+let lastWorkoutStation;
+let lastWorkoutId;
 let previewSequence = 0;
+let focusedTower = null;
 let visibleExerciseId = null;
 let exploredPlace = {roomId: GYM_ROOMS[0].id, stationId: null};
 document.documentElement.dataset.watch = String(watchMode);
@@ -51,6 +56,7 @@ let db;
 let saved;
 let view = "home";
 let openSessionId;
+let replayIndex = 0;
 let backupCandidate;
 let resetStep = 0;
 let completedSession;
@@ -328,6 +334,9 @@ function incompleteSet(exercise, result) {
   if (result.reps == null) return true;
   if (exercise.kind === "assisted") return result.assistanceKg == null && result.exercise === exercise.name;
   if (exercise.kind === "jumps") return result.heightCm == null;
+  if (isDualCableSetup(exercise.catalogId ?? exercise.variableId ?? exercise.id,result.equipmentSelection)) {
+    return result.equipmentSelection.value == null || result.equipmentSelection.secondStack?.value == null;
+  }
   return exercise.target && result.load?.value == null;
 }
 
@@ -538,7 +547,8 @@ function historyDetail(state) {
         if (!navigator.share) { showCopyText(fallback, text); return; }
         try { await navigator.share({ text }); }
         catch (error) { if (error.name !== "AbortError") showCopyText(fallback, text); }
-      }), button(t("Edit workout", "编辑训练记录"), () => go("edit"))),
+      }), button(t("Edit workout", "编辑训练记录"), () => go("edit")),
+      !watchMode && button(t("Replay in gym", "在训练场回放"), () => { replayIndex = 0; go("replay"); })),
     h("details", {}, h("summary", {}, t("Workout file", "训练文件")),
       button(t("Send workout file", "发送单次训练文件"), doTransfer)),
     fallback, showHistoryText(formatHistory(session), session));
@@ -678,7 +688,8 @@ function transferPanel() {
 }
 
 function explore(place) {
-  exploredPlace = place;
+  const station = GYM_STATIONS.find(item => item.id === place.stationId);
+  exploredPlace = {...place, exerciseId:place.exerciseId ?? station?.exerciseIds[0] ?? null};
   show();
   main.querySelector("[data-place-title]")?.focus({preventScroll: true});
 }
@@ -716,10 +727,18 @@ function arrangeGym(surface) {
     const touring = surface === "lobby";
     const place = touring || inPhone ? exploredPlace :
       {roomId: workoutPlace?.room ?? GYM_ROOMS[0].id, stationId: workoutPlace?.id ?? null};
-    const closeUp = Boolean(place.stationId) && (touring || surface === "log");
-    const options = {exerciseId:null, motionCue:null, inclinePct:null, phase:"ready", ...place,
-      ...(surface === "log" ? workoutPose : {}), view: inPhone ? "lobby" : closeUp ? "station" : "floor",
+    const showPose = surface === "log" || surface === "replay";
+    const closeUp = Boolean(place.stationId) && (touring || showPose);
+    const options = {exerciseId:null, effortLabel:null, motionCue:null, inclinePct:null, equipmentSetup:null, equipmentFocus:false,
+      plateIndex:null, plateCount:0, profileId:null, weights:[], pairedWeights:[], hasAddOn:false, addOnActive:false, unit:"kg",
+      restCue:false, nextStationId:surface === "floor" ? workoutPlace?.id : null, phase:"ready", ...place,
+      fromStationId:surface === "floor" ? lastWorkoutStation : null,
+      ...(showPose ? workoutPose : {}), view: inPhone ? "lobby" : closeUp ? "station" : "floor",
       inspect: true, highlight: !inPhone && Boolean(place.stationId)};
+    if (options.equipmentSetup?.supportsSecondStack && focusedTower?.exerciseId === options.exerciseId &&
+        focusedTower.profileId === options.equipmentSetup.profileId) {
+      options.equipmentSetup = {...options.equipmentSetup,focusStack:focusedTower.stack};
+    } else focusedTower = null;
     if (world.firstElementChild) world.firstElementChild.updateScene(options);
     else world.append(gymScene(options));
   } else world.replaceChildren();
@@ -732,6 +751,11 @@ function show() {
   if (!state.draft) stopWatchingTimer();
   else if (view !== "workout") watchTimer(state.draft.timer, () => {});
   if (!state.draft && ["workout", "review"].includes(view)) view = "home";
+  if (view === "replay" && !state.sessions.some(s => s.id === openSessionId)) view = "history";
+  if (lastWorkoutId !== state.draft?.id) {
+    lastWorkoutStation = null;
+    lastWorkoutId = state.draft?.id;
+  }
   approachMachine = null;
   workoutPlace = null;
   workoutPose = null;
@@ -739,8 +763,18 @@ function show() {
     lobby: () => renderGymGuide(state, exploredPlace, explore, (exerciseId, play) => {
       exploredPlace = {...exploredPlace, exerciseId, motionCue: play ? ++previewSequence : null};
       arrangeGym("lobby");
+    }, (exerciseId, selection) => {
+      const equipmentSetup = equipmentSceneSetup(exploredPlace.stationId, exerciseId, selection);
+      exploredPlace = {...exploredPlace, exerciseId, selection, equipmentSetup,
+        equipmentFocus:!!equipmentSetup && !!main.querySelector("[data-equipment-control][open]")};
+      arrangeGym("lobby");
     }),
     home, history: historyList, detail: historyDetail, edit: historyEditor, settings, review,
+    replay: () => renderGymReplay(state.sessions.find(s => s.id === openSessionId), replayIndex, {
+      pose(station, options) { workoutPlace = station; workoutPose = options; },
+      move(index) { replayIndex = index; show(); main.querySelector("[data-step-title]")?.focus({preventScroll:true}); },
+      close() { go("detail"); }
+    }),
     progress: renderProgress, info: renderInformation,
     builder: () => renderWorkoutEditor(state, { save, refresh: show, back: () => go("home") }),
     workout: () => {
@@ -766,11 +800,25 @@ function show() {
         onFloor(place, approach) { workoutPlace = place; approachMachine = approach; },
         onStation(place, pose) {
           workoutPlace = place;
+          lastWorkoutStation = place?.id;
           workoutPose = pose;
         },
         previewIncline(inclinePct) {
           if (workoutPlace?.id !== "treadmill" || view !== "workout") return;
           world.firstElementChild?.updateScene({inclinePct});
+        },
+        previewEquipment(equipmentSetup) {
+          if (view !== "workout") return;
+          const scene = world.firstElementChild;
+          if (equipmentSetup?.supportsSecondStack && focusedTower?.profileId === equipmentSetup.profileId &&
+              focusedTower.exerciseId === scene?.options.exerciseId) equipmentSetup = {...equipmentSetup,focusStack:focusedTower.stack};
+          scene?.updateScene({equipmentSetup});
+        },
+        previewRest(restCue) {
+          if (view !== "workout" || !workoutPlace) return;
+          workoutPose = {...workoutPose,restCue};
+          const scene = world.firstElementChild;
+          if (scene && scene.options?.restCue !== restCue) scene.updateScene({restCue});
         },
         lookAtRoom(roomId) {
           workoutPlace = {room: roomId, id: null};
@@ -780,10 +828,12 @@ function show() {
     }
   };
   const page = pages[view](state);
-  const surface = view === "lobby" ? "lobby" : view !== "workout" || watchMode ? "phone" :
+  if (page.querySelector(".chest-station")) lastWorkoutStation = "chest-press";
+  const surface = view === "replay" ? "replay" : view === "lobby" ? "lobby" : view !== "workout" || watchMode ? "phone" :
     page.querySelector(".chest-station") ? "station" : page.querySelector("[data-gym-floor]") ? "floor" : "log";
   arrangeGym(surface);
   main.replaceChildren(page);
+  if (surface === "log" && page.querySelector("[data-equipment-control][open]")) world.firstElementChild?.updateScene({equipmentFocus:true});
   const exerciseId = view === "workout" ? state.draft?.cursor?.exerciseId : null;
   if (surface === "log" && exerciseId && exerciseId !== visibleExerciseId && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     page.animate([{opacity: .65, transform: "translateY(8px)"}, {opacity: 1, transform: "translateY(0)"}],
@@ -870,7 +920,7 @@ try {
     else if (view === "lobby") go(pocketedPage ?? (saved.state.draft ? "workout" : "home"));
   });
   phoneToggle.addEventListener("click", () => {
-    const destination = pocketedPage ?? "home";
+    const destination = view === "replay" ? "detail" : pocketedPage ?? "home";
     go(destination);
     phoneClose.focus({preventScroll:true});
   });
@@ -879,6 +929,35 @@ try {
     view = saved.state.draft ? "workout" : "lobby";
     show();
     phoneToggle.focus({preventScroll:true});
+  });
+  main.addEventListener("equipment-focus", event => {
+    if (!["workout","lobby"].includes(view) || !main.contains(event.target)) return;
+    const equipmentFocus = event.detail.open;
+    if (view === "lobby") exploredPlace = {...exploredPlace,equipmentFocus};
+    world.firstElementChild?.updateScene({equipmentFocus});
+  });
+  main.addEventListener("equipment-stack-focus", event => {
+    const scene = world.firstElementChild;
+    const setup = scene?.options.equipmentSetup;
+    const stack = event.detail.stack;
+    if (!setup?.supportsSecondStack || ![1,2].includes(stack) || !["workout","lobby"].includes(view)) return;
+    focusedTower = {stack,exerciseId:scene.options.exerciseId,profileId:setup.profileId};
+    scene.updateScene({equipmentFocus:true,equipmentSetup:{...setup,focusStack:stack}});
+  });
+  function openEquipment(event) {
+    const id = view === "lobby" ? exploredPlace.stationId : view === "workout" && workoutPlace?.id;
+    const control = main.querySelector("[data-equipment-control]");
+    if (!control || !id || event.detail.stationId !== id) return;
+    control.open = true;
+    if (event.detail.stack && control.focusStack) control.focusStack(event.detail.stack);
+    else control.querySelector("select")?.focus({preventScroll:true});
+  }
+  world.addEventListener("gym-equipment", openEquipment);
+  world.addEventListener("gym-stack", openEquipment);
+  world.addEventListener("gym-equipment-row", event => {
+    const control = main.querySelector("[data-equipment-control][open]");
+    const id = view === "lobby" ? exploredPlace.stationId : view === "workout" && workoutPlace?.id;
+    if (id && event.detail.stationId === id) control?.pickRow(event.detail.index,event.detail.stack);
   });
   world.addEventListener("gym-machine", event => {
     const station = GYM_STATIONS.find(item => item.id === event.detail?.stationId);

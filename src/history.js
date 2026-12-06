@@ -1,5 +1,7 @@
 import { h } from "./dom.js";
-import { liveKind, liveResultDiffers } from "./live-effort.js";
+import { correctPairedEquipment, liveExerciseId, liveKind, liveResultDiffers, reconcileEditedEquipment } from "./live-effort.js";
+import { renderEquipmentControl } from "./equipment-control.js";
+import { stationForExercise } from "./gym-layout.js";
 import {
   blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, setLine, targetText, testVenueChoices
 } from "./format.js";
@@ -157,8 +159,8 @@ export function renderHistorySets(session) {
     renderAudit(session));
 }
 
-function numberField(label, initial, whole = false) {
-  const input = h("input", {type: "number", min: "0", step: whole ? "1" : "any", inputMode: whole ? "numeric" : "decimal",
+function numberField(label, initial, whole = false, signed = false) {
+  const input = h("input", {type: "number", min: signed ? undefined : "0", step: whole ? "1" : "any", inputMode: whole ? "numeric" : "decimal",
     value: initial ?? ""});
   return {input, view: field(label, input), changed: () => input.value !== String(initial ?? ""),
     value: () => input.value === "" ? null : input.valueAsNumber};
@@ -193,7 +195,7 @@ function setEditor(session, plan, row) {
   const exercise = options(variants.map(variant => [variant.name, term(variant.name)]), before.exercise ?? plan.name);
   const chosen = () => variants.find(variant => variant.name === exercise.value);
   const measures = new Map();
-  const metric = (key, label, whole = false) => measures.set(key, numberField(label, before[key], whole));
+  const metric = (key, label, whole = false) => measures.set(key, numberField(label, before[key], whole, key === "inclinePct"));
   const level = plan.kind;
   const timed = isMeasuredBlock(plan);
   if (timed) {
@@ -214,7 +216,12 @@ function setEditor(session, plan, row) {
   const valid = level === "fitness-test" ? options([["", missing()], ["yes", t("Yes", "是")], ["no", t("No", "否")]],
     before.valid == null ? "" : before.valid ? "yes" : "no") : null;
   const weighted = level == null && (plan.target || before.load) || level === "assisted" && before.load;
-  const load = weighted ? loadFields(t("Actual load", "实际重量"), t("Actual load unit", "实际重量单位"), before.load, "kg") : null;
+  const paired = before.equipmentStackCount === 2;
+  let stackSelection = before.equipmentSelection;
+  const stackControl = paired && renderEquipmentControl({stationId:stationForExercise(plan,before).id,
+    exerciseId:liveExerciseId(plan),selection:stackSelection,unit:stackSelection.unit,
+    onChange(value) {stackSelection=value; markStarted();}});
+  const load = weighted && !paired ? loadFields(t("Actual load", "实际重量"), t("Actual load unit", "实际重量单位"), before.load, "kg") : null;
   const sides = level === "sided" ? ["left", "right"].map(side => {
     const previous = before.sides?.[side];
     const name = side === "left" ? "Left" : "Right";
@@ -248,6 +255,7 @@ function setEditor(session, plan, row) {
     venue && field(t("Test venue", "测试场地"), venue),
     valid && field(t("Valid attempt?", "这次测试有效吗？"), valid),
     load?.view,
+    stackControl,
     sides.map(({side, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? t("Left", "左侧") : t("Right", "右侧")), load.view, reps.view)),
     field(timed ? t("Reason or note", "原因或备注") : t("Set reason or note", "本组的原因或备注"), note));
   function read() {
@@ -257,7 +265,8 @@ function setEditor(session, plan, row) {
     const venueChanged = venue && venue.value !== (before.venue ?? "");
     const validValue = valid?.value ? valid.value === "yes" : null;
     const validChanged = valid && validValue !== (before.valid ?? null);
-    const measured = [...measures.values()].some(item => item.changed()) || load?.changed()
+    const stackChanged = paired && JSON.stringify(stackSelection) !== JSON.stringify(before.equipmentSelection);
+    const measured = stackChanged || [...measures.values()].some(item => item.changed()) || load?.changed()
       || sides.some(side => side.load.changed() || side.reps.changed());
     if (!variantChanged && !statusChanged && !noteChanged && !measured && !venueChanged && !validChanged) return result;
     if (status.value === "not-recorded") return undefined;
@@ -265,7 +274,7 @@ function setEditor(session, plan, row) {
     const identity = {ordinal, plannedSetId: slot?.id ?? before.plannedSetId};
     const reason = note.value.trim();
     if (status.value === "skipped") return {...identity, status: "skipped", ...(reason ? {reason} : {})};
-    const updated = {...before, ...identity, exercise: pick.name, equipment: pick.equipment,
+    const updated = {...structuredClone(before), ...identity, exercise: pick.name, equipment: pick.equipment,
       method: measured || statusChanged || variantChanged ? "entered" : before.method, status: status.value};
     if (reason) updated.reason = reason;
     else delete updated.reason;
@@ -286,6 +295,8 @@ function setEditor(session, plan, row) {
       if (side.load.changed()) existing.load = side.load.value(side.previous?.load?.basis ?? plan.target?.basis);
       if (side.reps.changed()) existing.reps = side.reps.value();
     }
+    reconcileEditedEquipment(before,updated);
+    if (stackChanged && !variantChanged) correctPairedEquipment(plan,updated,stackSelection);
     const loadDiffers = value => value?.value != null && targetValue != null
       && (value.value !== targetValue || value.unit !== targetUnit);
     if ((liveKind(plan) && liveResultDiffers(plan, updated)) || (timed && blockResultDiffers(plan, updated)) ||

@@ -345,6 +345,14 @@ body { background: #222929; }
 .gym-guide-results small { text-align:end; }
 .gym-place-actions > button { margin:.5rem 0 .25rem; }
 .gym-place-actions select { display:block; width:100%; margin-top:.4rem; }
+.equipment-adjust { padding-block:.2rem; }
+.equipment-adjust > summary { min-height:48px; align-content:center; overflow-wrap:anywhere; }
+.equipment-inputs { display:grid; gap:.4rem; padding:.25rem .1rem .75rem; }
+.equipment-inputs .field { margin:0; }
+.equipment-reading { font-size:1.55rem; font-weight:750; font-variant-numeric:tabular-nums; }
+.equipment-note { margin:.25rem 0; font-size:.875rem; }
+.plate-sizes { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
+.plate-count { display:flex; align-items:center; justify-content:space-between; gap:.4rem; }
 .floor-shared h2 { font-size:1.03rem; margin:.6rem 0; }
 .floor-shared .floor-choice { margin-bottom:.3rem; }
 [data-surface="log"] #gym-world { right:min(43%,38rem); }
@@ -393,3 +401,5 @@ body { background: #222929; }
 [data-watch="true"] #gym-hud { inset:0 0 auto; background:#202321; }
 [data-watch="true"] #gym-hud .device-status { border:0; }
 [data-watch="true"] #game-phone .nav-icon { display:none; }
+.gym-replay .replay-result { white-space: pre-line; line-height: 1.5; }
+.gym-replay .field { margin: .5rem 0; }

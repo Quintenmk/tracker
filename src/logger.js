@@ -1,7 +1,8 @@
 import { h } from "./dom.js";
 import { isChestPress, unfinishedChestSet } from "./chest-press.js";
 import { renderChestStation } from "./chest-station.js";
-import { liveKind, liveResultDiffers } from "./live-effort.js";
+import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
+import { equipmentSceneSetup } from "./equipment-selection.js";
 import { renderLiveStation } from "./live-station.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import {
@@ -70,7 +71,12 @@ function timerLogger(session, actions) {
       time,
       h("p", { className: "muted" }, t("Planned countdown ", "计划倒计时 ") + clockText(timer.plannedSeconds)),
       controls, close));
+    let restCue;
     watchTimer(timer, seconds => {
+      const currentSet = session.snapshot.exercises.find(item => item.id === session.cursor?.exerciseId)?.sets[session.cursor?.setIndex];
+      const cue = timer.kind === "rest" && timer.key === currentSet?.id && seconds <= 10;
+      if (cue !== restCue) actions.previewRest?.(cue);
+      restCue = cue;
       const state = timer.skippedAt != null ? t("Skipped", "已跳过") : seconds > 0 ? "" : t("Ready", "计时结束");
       if (status.textContent !== state) status.textContent = state;
       const reading = clockText(seconds);
@@ -683,6 +689,7 @@ function exerciseTarget(exercise, showRest = true, showUnsetLoad = true) {
 function completeManualSet(exercise, record) {
   const has = value => value != null && Number.isFinite(value);
   if (isMeasuredBlock(exercise)) return completeMeasuredResult(exercise, record);
+  if (record.equipmentStackCount === 2) return has(record.reps) && has(record.equipmentSelection?.value) && has(record.equipmentSelection?.secondStack?.value);
   switch (exercise.kind) {
     case "hold": return has(record.holdS);
     case "assisted": return has(record.reps) && has(record.assistanceKg);
@@ -698,8 +705,9 @@ export function editSet(session, exercise, set, transform) {
   const prior = current?.status === "skipped" ? { reason: current.reason } : current;
   const reason = session.inputs?.["set/" + set.id + "/reason"]?.trim();
   const record = transform({
-    exercise: exercise.name, equipment: exercise.equipment, ...prior, method: "entered", ...(reason ? { reason } : {})
+    exercise: exercise.name, equipment: exercise.equipment, ...structuredClone(prior), method: "entered", ...(reason ? { reason } : {})
   });
+  reconcileEditedEquipment(current,record);
   if (isMeasuredBlock(exercise)) {
     const hasResult = blockFields(exercise, record).some(({ key }) => record[key] != null) ||
       record.valid != null || Boolean(record.venue || record.reason);
@@ -981,20 +989,34 @@ function firstOpenSet(session, exercise) {
   return index < 0 ? exercise.sets.length - 1 : index;
 }
 
+export function nextWorkoutStation(session, exercise, currentSet) {
+  const items = session.snapshot.exercises;
+  for (const candidate of items.slice(items.indexOf(exercise))) {
+    if (session.ui?.endedExercises?.includes(candidate.id)) continue;
+    const slot = candidate.sets.find(set => set.id !== currentSet?.id && needsSetInput(session,candidate,set));
+    if (slot) return stationForExercise(candidate,actualSet(session,candidate,slot)).id;
+  }
+  return null;
+}
+
 function openExercise(session, exercise) {
   const effort = session.ui?.liveEffort;
   if (effort?.exerciseId === exercise.id)
-    return {view:"exercise", exerciseId:exercise.id, setIndex:exercise.sets.findIndex(set => set.id === effort.setId)};
+    return {view:"exercise", exerciseId:exercise.id, setIndex:exercise.sets.findIndex(set => set.id === effort.setId),
+      ...(isChestPress(exercise) ? {equipmentConsole:true} : {})};
   if (isChestPress(exercise)) {
     const unfinished = unfinishedChestSet(session);
+    const last = actualExercise(session,exercise.id)?.sets.at(-1);
+    const preferred = last?.equipmentSelection ? {equipmentConsole:true} : {};
     const liveIndex = unfinished?.exerciseId === exercise.id ? unfinished.setIndex : -1;
     const restingIndex = exercise.sets.findIndex(set => session.timer?.kind === "rest" && session.timer.key === set.id && remainingSeconds(session.timer));
     if (liveIndex >= 0 || restingIndex >= 0) {
-      return { view: "exercise", exerciseId: exercise.id, setIndex: liveIndex >= 0 ? liveIndex : restingIndex };
+      return { view: "exercise", exerciseId: exercise.id, setIndex: liveIndex >= 0 ? liveIndex : restingIndex, ...preferred };
     }
     if (exercise.sets.every(set => actualSet(session, exercise, set))) {
-      return { view: "exercise", exerciseId: exercise.id, setIndex: exercise.sets.length - 1 };
+      return { view: "exercise", exerciseId: exercise.id, setIndex: exercise.sets.length - 1, ...preferred };
     }
+    return {view:"exercise", exerciseId:exercise.id, setIndex:firstOpenSet(session,exercise), ...preferred};
   }
   return { view: "exercise", exerciseId: exercise.id, setIndex: firstOpenSet(session, exercise) };
 }
@@ -1268,15 +1290,19 @@ function renderTests(session, actions) {
 export function renderLogger(session, actions) {
   const cursor = session.cursor;
   const exercise = cursor?.view === "exercise" && session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
-  const place = exercise && stationForExercise(exercise, actualSet(session, exercise, exercise.sets[cursor.setIndex ?? 0]));
   const unfinished = unfinishedChestSet(session);
   const effort = session.ui?.liveEffort;
+  const here = exercise && effort?.exerciseId === exercise.id ? effort : null;
+  const currentSet = exercise?.sets?.[cursor?.setIndex ?? 0];
+  const result = exercise && actualSet(session,exercise,currentSet);
+  const place = exercise && stationForExercise(exercise,result ?? {venue:here?.venue});
   const working = effort?.phase === "active" || effort?.phase === "confirm";
   const liveStation = exercise && unfinished?.exerciseId === exercise.id;
-  const station = exercise && isChestPress(exercise) && (liveStation || !actions.compact && place.id === "chest-press");
+  const useEquipmentConsole = cursor?.equipmentConsole || here || result?.equipmentSelection;
+  const station = exercise && isChestPress(exercise) && (liveStation || !useEquipmentConsole && !actions.compact && place.id === "chest-press");
   const open = view => actions.update(draft => { draft.cursor = view; });
   const resumeEffort = () => open(openExercise(session, session.snapshot.exercises.find(item => item.id === effort.exerciseId)));
-  if (unfinished && exercise && liveKind(exercise)) {
+  if (unfinished && exercise && !liveStation) {
     const chest = session.snapshot.exercises.find(item => item.id === unfinished.exerciseId);
     return h("div", {className:"card"}, button(t("Resume chest press set", "继续推胸训练"), () => open(openExercise(session, chest))),
       button(t("Workout overview","训练概览"),() => open(null)));
@@ -1292,8 +1318,9 @@ export function renderLogger(session, actions) {
   if (station && (!cursor.manual || liveStation)) {
     const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
     return renderChestStation(session, exercise, unfinished, {
-      ...actions, wrapUp, overview: () => open(null),
+      ...actions, wrapUp, nextStationId:nextWorkoutStation(session,exercise,currentSet), overview: () => open(null),
       editSets: () => open({ ...cursor, manual: true }),
+      alternateEquipment: !unfinished && (() => open({...cursor,manual:false,equipmentConsole:true})),
       nextExercise: next && (() => open(null))
     });
   }
@@ -1350,10 +1377,22 @@ export function renderLogger(session, actions) {
       button(t("Stop workout", "停止训练"), actions.finish, {className: next ? "floor-review" : "button-primary"}));
   }
   if (!actions.compact && !overview) {
+    const selection = exercise && (result ? result.equipmentSelection : priorEquipmentChoice(exercise,actualExercise(session,exercise.id),here));
+    let setup = selection ? equipmentSceneSetup(place.id,liveExerciseId(exercise),selection) : null;
+    if (place?.id === "treadmill") {
+      for (const key of ["speedKmh","inclinePct"]) {
+        const value = liveNumber(here?.fields[key],false,key === "inclinePct") ?? result?.[key];
+        if (value != null) setup = {...(setup ?? {kind:"cardio"}),[key]:value};
+      }
+    }
     actions.onStation(place || (showRun ? stationForExercise("run") : null), {
-      exerciseId:exercise?.catalogId ?? exercise?.variableId ?? exercise?.id,
-      phase:effort && exercise?.id === effort.exerciseId ? effort.phase : "ready",
-      inclinePct:effort?.exerciseId === exercise?.id && effort?.fields.inclinePct?.trim() ? Number(effort.fields.inclinePct.replace(",",".")) : undefined
+      exerciseId:exercise ? liveExerciseId(exercise) : null,
+      effortLabel:exercise && currentSet ? effortName(exercise,currentSet.ordinal,undefined,exercise.setCount) : null,
+      phase:here?.phase ?? "ready",
+      nextStationId:exercise ? nextWorkoutStation(session,exercise,currentSet) : null,
+      restCue: session.timer?.kind === "rest" && session.timer.key === currentSet?.id && remainingSeconds(session.timer) <= 10,
+      equipmentSetup:setup,
+      inclinePct:liveNumber(here?.fields.inclinePct,false,true) ?? result?.inclinePct
     });
   }
   const live = exercise && liveKind(exercise) && (!actions.compact && !cursor.manual || working);
@@ -1369,7 +1408,12 @@ export function renderLogger(session, actions) {
       next:index => open(index < 0 ? null : {...cursor,setIndex:index}),
       manual:() => open({...cursor,manual:true})
     }) : exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
-    exercise && liveKind(exercise) && cursor.manual && !actions.compact && button(t("Back to live station","返回实时训练区"), () => open(openExercise(session, exercise))),
+    exercise && !station && cursor.manual && !actions.compact && button(t("Back to live station","返回实时训练区"), () => open(openExercise(session, exercise))),
+    exercise && isChestPress(exercise) && cursor.equipmentConsole && (!here || here.phase === "ready") && !result &&
+      button(t("Use Versa chest press","使用 Versa 推胸机"),() => actions.update(draft => {
+        if (draft.ui?.liveEffort?.phase === "ready" && draft.ui.liveEffort.setId === currentSet.id) delete draft.ui.liveEffort;
+        draft.cursor = {...cursor,equipmentConsole:false,manual:false};
+      })),
     overview && h("section", { className: actions.compact ? "logger-stack compact-overview" : "logger-stack" },
       h("h2", {}, session.snapshot.workout?.name ?? t("Today's workout", "今日训练")),
       hasRun && h("article", { className: choiceClass },

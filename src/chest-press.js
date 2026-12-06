@@ -173,6 +173,7 @@ export function setChestReps(session, exercise, set, raw) {
 
 export function startChestSet(session, exercise, set, preferredUnit = "kg", now = Date.now()) {
   const entry = chestSetState(session, exercise, set, preferredUnit);
+  if (["active","confirm"].includes(session.ui?.liveEffort?.phase)) return false;
   if (!canWrite(session, exercise, set) || entry.phase !== "ready" || !isTime(now) ||
       !isUnit(entry.unit) || chestWeightValue(entry.weight) == null) return false;
   for (const [id, draft] of Object.entries(session.ui?.chestPress ?? {})) {
@@ -182,6 +183,7 @@ export function startChestSet(session, exercise, set, preferredUnit = "kg", now 
     } else if (draft.phase !== "ready") return false;
   }
   if (session.timer?.kind === "rest") session.timer = skipTimer(session.timer, now);
+  if (session.ui?.liveEffort?.setId === set.id && session.ui.liveEffort.phase === "ready") delete session.ui.liveEffort;
   return write(session, set, {...entry, phase: "active", startedAt: now});
 }
 

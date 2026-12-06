@@ -242,7 +242,7 @@ function segmentResultText(planned, actual, language) {
   return `${parts(scope, statusText(actual.status, language))} — ${detail}`;
 }
 
-function runLines(plan, result = {}, language) {
+export function runLines(plan, result = {}, language) {
   if (plan.mode === "none") return [t("No run scheduled for this workout.", "这次训练没有安排跑步。", language)];
   const blocks = [runPlanText(plan, language)];
   const segments = plan.segments ?? [];
@@ -430,6 +430,7 @@ function setMetrics(result, plan, entry, language) {
     return parts(...values, term(result.venue, language), validity);
   }
   const reps = measure(result.reps, "reps", t("reps not recorded", "次数未记录", language), language);
+  if (result.equipmentStackCount === 2) return reps;
   const formText = value => value === true ? t("clean form", "动作标准", language) : value === false ?
     t("form break", "动作变形", language) : t("form not recorded", "动作质量未记录", language);
   const loweringDetail = time => time == null ? null :
@@ -474,6 +475,30 @@ function setMetrics(result, plan, entry, language) {
   return parts(reps, t("bodyweight", "自重", language));
 }
 
+function recordedSetup(result, language) {
+  const setup = result.equipmentSelection;
+  if (!setup || !result.equipmentModel) return "";
+  const label = (en,zh) => t(en,zh,language);
+  const weight = value => measure(value,setup.unit,undefined,language);
+  const detail = [];
+  if (result.equipmentStackCount === 2) {
+    for (const [index,stack] of [setup,setup.secondStack].entries()) {
+      const actual = stack?.value == null ? label("Not recorded","未记录") : weight(stack.value);
+      detail.push(label(`Stack ${index+1}: ${actual}`,`配重塔 ${index+1}：${actual}`));
+    }
+  } else if (setup.row != null) detail.push(label(`position ${setup.row + 1}`,`第 ${setup.row + 1} 档`));
+  if (setup.addOnIndex > 0) detail.push(label(`trim position ${setup.addOnIndex}`,`微调档位 ${setup.addOnIndex}`));
+  if (setup.bar != null) detail.push(label(`bar ${weight(setup.bar)}`,`杠铃杆 ${weight(setup.bar)}`));
+  if (setup.plates) detail.push(setup.plates.length ? setup.plates.map(p => `${p.count} × ${weight(p.value)}`).join(" + ")
+    : label("no added plates","未加杠铃片"));
+  if (setup.value != null && !result.load && result.equipmentStackCount !== 2) detail.push(label(`setting ${weight(setup.value)}`,`设定重量 ${weight(setup.value)}`));
+  if (setup.level != null) detail.push(label(`level ${setup.level}`,`阻力等级 ${setup.level}`));
+  if (setup.heightCm != null && result.heightCm == null) detail.push(label(`height ${setup.heightCm} cm`,`高度 ${setup.heightCm} 厘米`));
+  if (setup.speedKmh != null && result.speedKmh == null) detail.push(measure(setup.speedKmh,"km/h",undefined,language));
+  if (setup.inclinePct != null && result.inclinePct == null) detail.push(label(`incline ${setup.inclinePct}%`,`坡度 ${setup.inclinePct}%`));
+  return parts(result.equipmentModel,...detail);
+}
+
 export function setLine(ordinal, result, plan, entry, history, language = activeLanguage(), samples = []) {
   const isMissing = !result?.status || ["not-recorded", "missing"].includes(result.status);
   const title = parts(effortName(plan, ordinal, language),
@@ -490,7 +515,7 @@ export function setLine(ordinal, result, plan, entry, history, language = active
     `实际休息 ${seconds(result.restS, language)}`, language) : null;
   const addOn = result.chestPin?.addOn ? t("Fine weight engaged", "已加微调配重", language) : null;
   const stopped = result.stoppedEarly ? t("Stopped early", "提前结束", language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), addOn, stopped, result.reason, method, rest, observed)}`;
+  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), recordedSetup(result,language), addOn, stopped, result.reason, method, rest, observed)}`;
 }
 
 export function chestStackLine(entry, language = activeLanguage()) {

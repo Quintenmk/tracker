@@ -3,11 +3,12 @@ import { t } from "./i18n.js";
 import { term } from "./terms.js";
 import { exerciseCatalog } from "./programs.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
+import { renderEquipmentControl } from "./equipment-control.js";
 
 const label = item => t(item.name, item.zh);
 const nameOf = item => item.id.startsWith("custom-") ? item.name : term(item.name);
 
-export function renderGymGuide(state, location, navigate, preview) {
+export function renderGymGuide(state, location, navigate, preview, adjust) {
   const room = GYM_ROOMS.find(item => item.id === location.roomId) ?? GYM_ROOMS[0];
   const station = room.stations.find(item => item.id === location.stationId);
   const catalog = exerciseCatalog(state);
@@ -40,7 +41,7 @@ export function renderGymGuide(state, location, navigate, preview) {
   updateList();
   const exercises = station ? catalog.filter(item => stations.get(item.id).id === station.id) : [];
   const picker = h("select", {"data-preview-exercise":"", "aria-label":t("Exercise to preview", "预览动作"),
-    onChange:event => preview(event.currentTarget.value, false)},
+    onChange:event => goTo(station, event.currentTarget.value)},
     exercises.map(item => h("option", {value:item.id, selected:item.id === location.exerciseId}, nameOf(item))));
   return h("section", {className: "floor-panel gym-guide", "aria-label": t("Explore gym", "探索训练场")},
     h("div", {className: "gym-guide-location"},
@@ -52,7 +53,9 @@ export function renderGymGuide(state, location, navigate, preview) {
         t("View whole area", "查看整个区域")),
       exercises.length > 1 && picker,
       exercises.length > 0 && h("button", {type:"button", "data-preview-motion":"",
-        onClick:() => preview(picker.value, true)}, t("Preview movement", "预览动作示范"))) :
+        onClick:() => preview(picker.value, true)}, t("Preview movement", "预览动作示范")),
+      exercises.length > 0 && renderEquipmentControl({stationId:station.id, exerciseId:picker.value,
+        unit:state.settings.loadUnit, selection:location.selection, onChange:selection => adjust(picker.value, selection)})) :
       h("p", {className: "gym-guide-hint"}, t("Tap a station to look closer.", "点按器械可近距离查看。")),
     h("details", {className: "gym-directory"}, h("summary", {}, t("Find a station", "查找训练站")),
       search, list));

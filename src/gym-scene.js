@@ -1,5 +1,5 @@
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
-import { drawGymEquipment } from "./gym-equipment.js";
+import { drawGymEquipment, equipmentAnchor } from "./gym-equipment.js";
 import { motionForExercise } from "./gym-motion.js";
 import { t } from "./i18n.js";
 
@@ -19,6 +19,8 @@ const stackY = (index, count) => .16 + (count - index - .5) * stackPitch(count);
 const stationsById = new Map(GYM_STATIONS.map(s => [s.id,s]));
 const roomsById = new Map(GYM_ROOMS.map(r => [r.id,r]));
 const chest = stationsById.get("chest-press");
+const versaStack = setup => ["reference","versa-standard","versa-heavy"].includes(setup?.profileId);
+const focusedRow = setup => setup?.supportsSecondStack && setup.focusStack===2 ? setup.secondRowIndex : setup?.rowIndex;
 
 function sceneLocation(options) {
   const requestedRoom = roomsById.get(options.roomId ?? options.zoneId);
@@ -55,12 +57,21 @@ function overviewCamera(room,width,height,orbit) {
     .5-(left+right)*scale/(2*width),(narrow?.38:.46)-(top+bottom)*scale/(2*height)];
 }
 
-function cameraFor(view, width, height, count, row, orbit, {room,station}, motion) {
+function cameraFor(view, width, height, count, row, orbit, {room,station}, motion, options) {
   const narrow = width < height;
   const x = station?.x ?? 0, z = station?.z ?? 0;
   const centre = !station ? 1.10 : station === chest ? .80 : Math.max(.19,modelAt(station).height*.49);
   const rise = centre < .65 ? .65 : 0;
   if (view === "floor" && !station) return overviewCamera(room,width,height,orbit);
+  if (view === "station" && station && options.equipmentFocus && options.equipmentSetup) {
+    const setup=options.equipmentSetup;
+    const {point,pitch}=station===chest && versaStack(setup) ?
+      {point:[stackX,stackY(row,count),plateFace],pitch:stackPitch(count)} : equipmentAnchor(station.model,setup,row);
+    if (pitch && setup.rows?.length) {
+      return [x+point[0],point[1],z+point[2],.018,2,.014,Math.max(49,Math.min(69,height*.067))/pitch,.50,.40];
+    }
+    return [x+point[0],point[1],z+point[2],.39+orbit,3.8,.69,Math.min(width*.92,height*.52),.49,.38];
+  }
   // Target, camera azimuth/distance/elevation, pixels per world metre and film centre.
   switch (view) {
     case "lobby": return [x,centre+.08,z-.2, .37+orbit, 8.8,1.15+rise, Math.min(width*.26,height*.18), narrow?.5:.31, narrow?.245:.49];
@@ -181,8 +192,13 @@ function renderer(canvas, pose) {
     items.sort((a, b) => b.depth - a.depth).forEach(item => item.draw());
     items = [];
   }
-  return { ctx, width, height, plane, rod, flush, project, hits, eye:camera,
-    pick(kind,index,stationId) { targetHit = kind ? {kind,index,stationId} : null; } };
+  function decal(value,origin,size,color) {
+    const [x,y,depth]=project(origin);
+    if (depth<=.15 || size*focal/depth<3 || x< -width || x>width || y<0 || y>height+40) return;
+    items.push({depth:depth-.008,draw:()=>lettering({ctx,project},value,origin,[size,0,0],[0,size,0],color)});
+  }
+  return { ctx, width, height, plane, rod, decal, flush, project, hits, eye:camera,
+    pick(kind,index,stationId,stack) { targetHit = kind ? {kind,index,stationId,stack} : null; } };
 }
 
 // Each material has a top, front and side value. Faces are ordered in camera
@@ -599,7 +615,8 @@ function stationPainter(scene,station,interactive) {
     project:p => scene.project(translate(p)),
     plane:(points,color,line) => scene.plane(points.map(translate),color,line),
     rod:(a,b,width,colors) => scene.rod(translate(a),translate(b),width,colors),
-    pick:(kind,index) => scene.pick(interactive && kind,index,station.id),
+    label:(value,point,size,color) => scene.decal(value,translate(point),size,color),
+    pick:(kind,index,stack) => scene.pick(interactive && kind,index,station.id,stack),
   };
 }
 
@@ -627,6 +644,10 @@ function modelAt(station) {
       const p=vertex(centre);
       height=Math.max(height,p[1]+(Math.abs(size[1]*Math.cos(tilt))+Math.abs(size[2]*Math.sin(tilt)))/2);
       commands.push(g => box(g,p,size,material,tilt));
+    },
+    label(value,point,size,color) {
+      const position=vertex(point);
+      commands.push(g=>g.decal(value,position,size,color));
     },
   },station.model);
   const mesh={height,paint:g => commands.forEach(command => command(g))};
@@ -672,13 +693,47 @@ function bayMarkings(g,station,selected,tappable) {
   }
 }
 
+function floorRoute(g,from,to,progress) {
+  // Follow the aisle, then turn into the destination bay.
+  const start=from && from!==to ? [from.x,from.z+1.46] : [to.x-1.6,to.z+2.25];
+  const end=[to.x,to.z+1.34];
+  const aisle=Math.max(start[1],end[1]+.28);
+  const points=[start,[start[0],aisle],[end[0],aisle],end];
+  const legs=points.slice(1).map(([x,z],i)=>Math.hypot(x-points[i][0],z-points[i][1]));
+  let remaining=legs.reduce((a,b)=>a+b,0)*progress;
+  for(let i=0;i<legs.length && remaining>0;i++) {
+    const length=legs[i];
+    if(!length) continue;
+    const [x,z]=points[i],dx=(points[i+1][0]-x)/length,dz=(points[i+1][1]-z)/length;
+    const visible=Math.min(length,remaining);
+    for(let d=0;d<visible;d+=.32) {
+      const next=Math.min(visible,d+.18);
+      g.rod([x+dx*d,.012,z+dz*d],[x+dx*next,.012,z+dz*next],.045,amber);
+    }
+    remaining-=length;
+  }
+}
+
 function draw(canvas, options, pose, location) {
   const g = renderer(canvas, pose);
   if (!g) return;
   studio(g,location.room);
-  const stations=visibleStations(g,location,options.view);
+  const stations=options.equipmentFocus && options.view==="station" && location.station ? [location.station] : visibleStations(g,location,options.view);
+  const next=stationsById.get(options.nextStationId);
+  const previous=stationsById.get(options.fromStationId);
+  const navigation=options.view==="floor" || options.view==="station" && options.restCue;
+  if(navigation && next?.room===location.room.id) floorRoute(g,previous?.room===next.room ? previous : location.station,next,options.routeProgress);
   for (const station of stations) {
-    if (options.view !== "stack") bayMarkings(g,station,station === location.station && options.highlight && options.view !== "lobby",options.view === "floor");
+    const selected=station===location.station && (options.highlight || options.restCue) || station===next && navigation;
+    if (options.view !== "stack") bayMarkings(g,station,selected && options.view !== "lobby",options.view === "floor");
+    if(options.restCue && station===location.station) {
+      const z=station.z+1.27;
+      g.rod([station.x-.42,.015,z],[station.x+.42,.015,z],.05,amber);
+    }
+    if(station===location.station && options.motion?.family==="neutral" && options.armPosition>0) {
+      const span=.42*options.armPosition;
+      g.rod([station.x-span,.01,station.z+.88],[station.x+span,.01,station.z+.88],.045,amber);
+    }
     if (station !== chest) {
       floorShadow(g,station.x+.09,station.z+.10,1.25,1.45,"rgba(14,24,21,.14)");
       floorShadow(g,station.x,station.z,.99,1.12,"rgba(12,21,19,.14)");
@@ -687,18 +742,26 @@ function draw(canvas, options, pose, location) {
   g.flush();
   for (const station of stations) {
     const interactive=options.inspect || options.view === "floor" || station === location.station;
-    if (station === chest) {
+    const configured=station===location.station && options.view==="station" && !!options.equipmentSetup;
+    if (station === chest && (!configured || versaStack(options.equipmentSetup))) {
       const p=stationPainter(g,station,interactive);
       const focused=station === location.station && (options.view === "stack" || options.view === "station");
       const position=options.motion?.family==="neutral" ? 0 : options.armPosition;
-      press(p,focused ? {...options,armPosition:position} : {view:"floor",highlight:station === location.station && options.highlight});
+      if(configured) {
+        const setup=options.equipmentSetup;
+        const pick=p.pick;
+        p.pick=(kind,index)=>pick(kind==="plate" ? "equipment-row" : kind==="machine" ? kind : "equipment",index);
+        if(options.phase==="active" || options.phase==="confirm") p.pick=()=>pick("machine");
+        press(p,{...options,view:options.equipmentFocus?"stack":options.view,armPosition:position,
+          weights:setup.rows,pairedWeights:setup.pairedRows,unit:setup.unit,hasAddOn:setup.trimCount>1,
+          addOnActive:setup.trimIndex>0,plateIndex:setup.rowIndex,plateCount:setup.rows.length,pinMotion:options.adjustment});
+      } else press(p,focused ? {...options,armPosition:position} : {view:"floor",highlight:station === location.station && options.highlight});
     } else {
       g.pick(interactive && "machine",undefined,station.id);
-      if (station === location.station && options.view === "station" && options.motion) {
+      if (station === location.station && options.view === "station" && (options.motion || configured)) {
         const painter=stationPainter(g,station,true);
         painter.box=(point,size,material,tilt) => box(painter,point,size,material,tilt);
-        drawGymEquipment(painter,station.model,{motion:options.motion,
-          amount:options.motion.family==="neutral" ? 0 : options.armPosition, inclinePct:options.inclinePct});
+        drawGymEquipment(painter,station.model,{...options,amount:options.armPosition});
       } else modelAt(station).paint(g);
       g.flush();
       g.pick(null);
@@ -775,7 +838,7 @@ export function gymScene(options = {}) {
           const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
           if (Math.hypot(dx,dy)>7) drag.moved = true;
           if (!drag.moved) return;
-          if (this.options.view === "stack") this.setRow(drag.row-dy / this.rowPixels);
+          if (this.isScrollingStack) this.setRow(drag.row-dy / this.rowPixels);
           else if (this.options.phase !== "active" && !reducedMotion()) this.orbit = limit(drag.orbit+dx/this.clientWidth*1.35,-.52,.52);
           this.redraw();
         });
@@ -786,10 +849,10 @@ export function gymScene(options = {}) {
           if (!tap || this.dataset.cameraMoving === "true" && !this.options.inspect) return;
           const hit = this.hitTest(event.clientX,event.clientY);
           if (hit) this.dispatchEvent(new CustomEvent("gym-"+hit.kind,{bubbles:true,
-            detail:{index:hit.index,stationId:hit.stationId,roomId:this.location.room.id}}));
+            detail:{index:hit.index,stack:hit.stack,stationId:hit.stationId,roomId:this.location.room.id}}));
         });
         this.addEventListener("wheel", event => {
-          if (this.options.view !== "stack" || !event.deltaY) return;
+          if (!this.isScrollingStack || !event.deltaY) return;
           event.preventDefault();
           const pixels=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?this.clientHeight:1);
           this.setRow(this.row+pixels/this.rowPixels);
@@ -799,7 +862,11 @@ export function gymScene(options = {}) {
         this.redraw();
       }
       get rowPixels() { return Math.max(49,Math.min(69,this.clientHeight*.067)); }
-      get plateCount() { return limit(this.options.plateCount || this.options.weights?.length || 14,1,32); }
+      get isScrollingStack() {
+        return this.options.view==="stack" || this.options.equipmentFocus && this.options.equipmentSetup?.rows?.length &&
+          equipmentAnchor(this.location.station?.model,this.options.equipmentSetup).pitch>0;
+      }
+      get plateCount() { return limit(this.options.equipmentSetup?.rows?.length || this.options.plateCount || this.options.weights?.length || 14,1,40); }
       setRow(row) { this.row=limit(row,0,this.plateCount-1); }
       hitTest(clientX,clientY) {
         if (!this.projection || this.options.view === "lobby") return null;
@@ -813,23 +880,25 @@ export function gymScene(options = {}) {
         }
         return null;
       }
-      screenPoint(kind,index) {
+      screenPoint(kind,index,stack) {
         if (!this.projection) return null;
         const station=kind === "machine" && typeof index === "string" ? stationsById.get(index) : this.location.station;
         if (!station || station.room !== this.location.room.id) return null;
         const rect=this.canvas.getBoundingClientRect();
         let world;
-        if (kind === "machine" && station !== chest) {
+        if (kind.startsWith("equipment") || kind === "machine" && (station !== chest || this.options.equipmentSetup)) {
           // A mat has no upright frame, and the space between pull-up bars
           // is empty. Anchor labels and picking to a visible painted surface.
           const [sx,sy]=this.projection.project([station.x,modelAt(station).height*.49,station.z]);
-          const candidates=this.projection.hits.filter(h => h.sample && h.hit.stationId === station.id && h.hit.kind === kind)
+          const candidates=this.projection.hits.filter(h => h.sample && h.hit.stationId === station.id && h.hit.kind === kind &&
+            (kind!=="equipment-row" || index===h.hit.index) && (!stack || h.hit.stack===stack))
             .map(({sample:[x,y]}) => ({x,y,d:(x-sx)**2+(y-sy)**2}))
             .filter(({x,y}) => x>=0 && y>=0 && x<rect.width && y<rect.height)
             .sort((a,b) => a.d-b.d);
           for (const point of candidates) {
             const x=point.x+rect.left,y=point.y+rect.top;
-            if (this.hitTest(x,y)?.stationId === station.id) return {x,y};
+            const hit=this.hitTest(x,y);
+            if (hit?.stationId===station.id && hit.kind===kind && (kind!=="equipment-row" || hit.index===index) && (!stack || hit.stack===stack)) return {x,y};
           }
           return null;
         }
@@ -844,6 +913,8 @@ export function gymScene(options = {}) {
       updateScene(options) {
         const prior=this.options?.view;
         const previous=this.location;
+        const oldSetup=this.options?.equipmentSetup,oldFocus=this.options?.equipmentFocus,oldNext=this.options?.nextStationId;
+        const oldRest=this.options?.restCue,oldFrom=this.options?.fromStationId;
         const oldPhase=this.options?.phase, oldCue=this.options?.motionCue, oldExercise=this.options?.exerciseId;
         const oldPin=this.options?.plateIndex;
         const newStack=Object.hasOwn(options,"profileId") && this.options?.profileId !== options.profileId;
@@ -856,11 +927,21 @@ export function gymScene(options = {}) {
         this.dataset.gymView=this.options.view;
         this.dataset.gymRoom=this.location.room.id;
         this.dataset.gymStation=this.location.station?.id ?? "";
+        const setup=this.options.equipmentSetup;
+        this.dataset.equipmentFocus=String(!!this.options.equipmentFocus);
+        this.dataset.equipmentProfile=setup?.profileId ?? "";
         this.motion=this.options.view === "station" && this.location.station && this.options.exerciseId
           ? motionForExercise(this.options.exerciseId,this.location.station.id) : null;
         this.dataset.motionFamily=this.motion?.family ?? "neutral";
-        const destinationChanged=prior !== this.options.view || previous?.station !== this.location.station ||
+        const exerciseChanged=prior !== this.options.view || previous?.station !== this.location.station ||
           previous?.room !== this.location.room || oldExercise !== this.options.exerciseId;
+        const destinationChanged=exerciseChanged || !!oldFocus!==!!this.options.equipmentFocus ||
+          !!this.options.equipmentFocus && (setup?.profileId!==oldSetup?.profileId || setup?.focusStack!==oldSetup?.focusStack);
+        if (destinationChanged || setup?.profileId!==oldSetup?.profileId) this.setupTween=null;
+        else if(setup && oldSetup && JSON.stringify(setup)!==JSON.stringify(oldSetup) && !reducedMotion()) {
+          this.setupTween={from:oldSetup,start:performance.now()};
+        }
+        if(destinationChanged || oldNext!==this.options.nextStationId || oldFrom!==this.options.fromStationId || oldRest!==this.options.restCue) this.routeStart=performance.now();
         if (destinationChanged) {
           this.tween=null;
           if (this.pose && !reducedMotion()) {
@@ -873,10 +954,13 @@ export function gymScene(options = {}) {
           this.projection=null;
           this.dataset.cameraMoving=String(!!this.tween);
           this.orbit=0;
-          this.setRow(this.options.plateIndex ?? 3);
+          this.setRow(focusedRow(setup) ?? this.options.plateIndex ?? 3);
+        } else if(this.options.equipmentFocus && focusedRow(setup)!==focusedRow(oldSetup) && Number.isInteger(focusedRow(setup)) && Math.abs(focusedRow(setup)-this.row)>2.5) {
+          if(this.pose && !reducedMotion()) this.tween={from:this.pose,start:performance.now(),duration:490};
+          this.setRow(focusedRow(setup));
         } else if (newStack) this.setRow(this.options.plateIndex ?? 3);
         else this.setRow(this.row ?? 3);
-        if (oldPhase !== this.options.phase || destinationChanged || this.options.motionCue == null) this.cueStart=null;
+        if (oldPhase !== this.options.phase || exerciseChanged || this.options.motionCue == null) this.cueStart=null;
         if (this.options.view === "station" && this.options.motionCue != null && this.options.motionCue !== oldCue) {
           this.cueStart=performance.now();
         }
@@ -892,9 +976,10 @@ export function gymScene(options = {}) {
           this.frame = 0;
           if (document.hidden || !this.clientWidth || !this.clientHeight) return;
           const still=reducedMotion();
-          const pose=cameraFor(this.options.view,this.clientWidth,this.clientHeight,this.plateCount,this.row,this.orbit,this.location,this.motion);
+          const pose=cameraFor(this.options.view,this.clientWidth,this.clientHeight,this.plateCount,this.row,this.orbit,this.location,this.motion,this.options);
           if (this.tween && !still) {
-            const t=limit((now-this.tween.start)/820,0,1);
+            const duration=this.tween.duration ?? (this.options.equipmentFocus ? 950 : 1050);
+            const t=limit((now-this.tween.start)/duration,0,1);
             const blend=t*t*t*(t*(t*6-15)+10);
             if (t<1) {
               this.pose=pose.map((v,i) => this.tween.from[i]+(v-this.tween.from[i])*blend);
@@ -913,6 +998,7 @@ export function gymScene(options = {}) {
           this.armPosition=goal+((this.armFrom ?? goal)-goal)*(1-armTime)**3;
           const easing=armTime<1 && this.armFrom!==goal;
           if (easing) this.redraw();
+          let beltTravel=goal ? this.armPosition*.5 : .5+(1-this.armPosition)*.5;
           let state=goal ? "active" : "ready";
           if (easing) state="moving";
           if (this.cueStart != null) {
@@ -922,6 +1008,7 @@ export function gymScene(options = {}) {
               state="preview";
             } else if (elapsed < 1) {
               this.armPosition=Math.sin(Math.PI*elapsed)**2;
+              beltTravel=elapsed;
               state="moving";
               this.redraw();
             } else this.cueStart=null;
@@ -936,7 +1023,32 @@ export function gymScene(options = {}) {
             if (time<1) this.redraw();
             else this.pinTween=null;
           }
-          this.projection=draw(this.canvas, {...this.options,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion}, this.pose,this.location);
+          const setup=this.options.equipmentSetup;
+          let adjustment;
+          if(this.setupTween && setup && !still) {
+            const previous=this.setupTween.from;
+            const time=limit((now-this.setupTween.start)/530,0,1);
+            const travel=limit((time-.18)/.60,0,1),blend=travel*travel*(3-2*travel);
+            const selectorMotion=(from,to)=>{
+              const changed=from!==to;
+              return {row:changed && Number.isInteger(from) && Number.isInteger(to) ? from+(to-from)*blend : to,
+                previous:changed ? from : null,offset:changed ? .13*Math.min(time/.18,1,(1-time)/.22) : 0};
+            };
+            adjustment={
+              ...selectorMotion(previous.rowIndex,setup.rowIndex),
+              second:selectorMotion(previous.secondRowIndex,setup.secondRowIndex),
+              previousValue:previous.value,progress:time,exchange:Math.sin(time*Math.PI)
+            };
+            for(const field of ["heightCm","distanceCm","level","trimIndex","inclinePct"]) {
+              if(Number.isFinite(previous[field]) && Number.isFinite(setup[field])) adjustment[field]=previous[field]+(setup[field]-previous[field])*blend;
+            }
+            if(time<1) this.redraw();
+            else this.setupTween=null;
+          } else this.setupTween=null;
+          const routeProgress=still ? 1 : limit((now-(this.routeStart ?? now))/660,0,1);
+          if((this.options.view==="floor" || this.options.restCue) && this.options.nextStationId && routeProgress<1) this.redraw();
+          this.projection=draw(this.canvas, {...this.options,equipmentSetup:setup,adjustment,beltTravel,routeProgress,
+            inclinePct:adjustment?.inclinePct ?? setup?.inclinePct ?? this.options.inclinePct,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion}, this.pose,this.location);
           this.dispatchEvent(new CustomEvent("gym-frame"));
         });
       }

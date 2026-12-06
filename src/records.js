@@ -2,7 +2,7 @@ import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 import { validateStoredWorkout } from "./workouts.js";
 import { CHEST_STACK_IDS, isChestPress, snapshotChestStack, validChestDrafts, validChestPin, validChestStack } from "./chest-press.js";
-import { validLiveEffort } from "./live-effort.js";
+import { validLiveEffort, validRecordedEquipment } from "./live-effort.js";
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
@@ -135,7 +135,8 @@ function liftEntry(set) {
     && optional(set.sides, sides => object(sides) && Object.keys(sides).every(side =>
       ["left", "right"].includes(side) && actualSide(sides[side])))
     && metrics(set, ["holdS", "loweringS", "assistanceKg", "heightCm", "restS",
-      "distanceM", "elapsedS", "speedKmh", "inclinePct", "distanceCm"], ["reps", "qualifyingReps", "strictReps"])
+      "distanceM", "elapsedS", "speedKmh", "distanceCm"], ["reps", "qualifyingReps", "strictReps"])
+    && optional(set.inclinePct, Number.isFinite)
     && (set.reps == null || set.qualifyingReps == null || set.qualifyingReps <= set.reps)
     && flags(set, ["formBreakFlag", "userModified", "valid", "stoppedEarly"])
     && optional(set.venue, string)
@@ -157,6 +158,7 @@ function actualExercises(entries, exercises) {
     records(entry.sets, liftEntry, "set values or units");
     requireRecord(unique(entry.sets.map(set => set.ordinal)), "set positions");
     for (const set of entry.sets) {
+      requireRecord(validRecordedEquipment(plan,set), "recorded equipment setup");
       if (set.chestPin !== undefined) {
         const profile = entry.chestStack ?? plan.chestStack ?? snapshotChestStack(plan);
         requireRecord(isChestPress(plan) && validChestPin(set.chestPin, profile, set.load), "recorded chest press pin");
@@ -171,7 +173,8 @@ function actualExercises(entries, exercises) {
 function testAttempt(test) {
   return TEST_UNITS.has(test.kind) && EFFORT_STATUSES.includes(test.status)
     && optional(test.date, calendarDate) && optional(test.venue, string) && optional(test.valid, bool)
-    && metrics(test, ["elapsedS", "distanceCm", "distanceM", "inclinePct"], ["strictReps"]);
+    && optional(test.inclinePct, Number.isFinite)
+    && metrics(test, ["elapsedS", "distanceCm", "distanceM"], ["strictReps"]);
 }
 
 function testSummary(test) {

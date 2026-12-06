@@ -2,6 +2,8 @@ import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { listTestResults, localDate } from "./model.js";
 import { term } from "./terms.js";
+import { equipmentProfile } from "./equipment-profiles.js";
+import { isDualCableSetup } from "./equipment-selection.js";
 
 const DAY_MS = 86400000;
 const closed = set => set?.status === "completed" || set?.status === "modified";
@@ -39,6 +41,14 @@ function metricsFor(exercise, sets) {
       measures.push({ label: "Lowest assistance for a set", unit: "kg", values: sets.map(set => set.assistanceKg), least: true });
     } else if (exercise.kind === "jumps") {
       measures.push({ label: "Highest box", unit: "cm", values: sets.map(set => set.heightCm) });
+    } else if (sets.some(set => isDualCableSetup(exercise.catalogId ?? exercise.variableId ?? exercise.id,set.equipmentSelection))) {
+      for (const [label,second] of [["Stack 1 top setting",false],["Stack 2 top setting",true]]) {
+        loadGroups.push({label,loads:sets.map(set => {
+          const selection = set.equipmentSelection;
+          const value = second ? selection?.secondStack?.value : selection?.value;
+          return value == null ? null : {value,unit:selection.unit,basis:"per stack"};
+        })});
+      }
     } else if (exercise.variableId || sets.some(set => set.load)) {
       loadGroups.push({ label: "Top-set load", loads: sets.map(set => set.load) });
     }
@@ -92,6 +102,10 @@ function exerciseObservation(session, exercise, entry) {
   if (incomplete) {
     return { ...row, issue: performed.length ? "Partial or skipped set entries" : "No completed sets recorded" };
   }
+  const machines = new Set(performed.map(set => set.equipmentModel ??
+    (set.chestPin && equipmentProfile("chest-press","chest-press",set.chestPin.profileId)?.model) ?? null));
+  if (machines.size > 1) return {...row, issue:"Different equipment models in the session"};
+  row.machine = machines.values().next().value;
   return { ...row, ...metricsFor(exercise, performed) };
 }
 
@@ -168,7 +182,7 @@ function formatValue(value, unit, basis) {
   return [value, term(unit), term(basis)].filter(item => item != null && item !== "").join(" ");
 }
 
-function chart(title, unit, basis, rows) {
+function chart(title, unit, basis, rows, machine) {
   const width = 300;
   const height = 88;
   const margin = 12;
@@ -179,7 +193,7 @@ function chart(title, unit, basis, rows) {
   const x = index => plotted.length === 1 ? width / 2 : margin + index * (width - margin * 2) / (plotted.length - 1);
   const y = value => high === low ? height / 2 : (height - margin) - (value - low) * (height - margin * 2) / (high - low);
   const coordinates = plotted.map((row, index) => [x(index), y(row.value)]);
-  const heading = term(title);
+  const heading = [term(title),machine].filter(Boolean).join(" · ");
   const latest = formatValue(plotted.at(-1).value, unit, basis);
   const label = t(`${heading}. Latest ${latest}.`, `${heading}，最新记录为 ${latest}。`);
   const trend = shape("svg", {
@@ -212,20 +226,20 @@ function dataTable(caption, headings, rows) {
 
 function exerciseCharts({ name, rows }) {
   const seriesByMetric = new Map();
-  for (const { metrics, date } of rows) {
+  for (const { metrics, date, machine } of rows) {
     for (const { label, unit, basis, value } of metrics) {
-      const key = `${label}/${unit}/${basis ?? ""}`;
-      const series = seriesByMetric.get(key) ?? { label, unit, basis, points: [] };
+      const key = JSON.stringify([label,unit,basis,machine]);
+      const series = seriesByMetric.get(key) ?? { label, unit, basis, machine, points: [] };
       series.points.push({ date, value });
       seriesByMetric.set(key, series);
     }
   }
   return [
     !seriesByMetric.size && h("p", { className: "muted" }, t("No complete measurements for this exercise yet.", "这个动作还没有完整记录。")),
-    [...seriesByMetric.values()].map(({ label, unit, basis, points }) =>
-      chart(label, unit, basis, points)),
+    [...seriesByMetric.values()].map(({ label, unit, basis, points, machine }) =>
+      chart(label, unit, basis, points, machine)),
     dataTable(term(name), [term("Workout"), t("Recorded values", "记录值")], rows.map(row => [
-      `${row.date} · #${row.number}`,
+      [`${row.date} · #${row.number}`,row.machine].filter(Boolean).join(" · "),
       h("div", {}, row.metrics.map(metric => h("div", {}, `${term(metric.label)} · ${formatValue(metric.value, metric.unit, metric.basis)}`)),
         row.issue && h("small", { className: "muted" }, term(row.issue)))
     ]))

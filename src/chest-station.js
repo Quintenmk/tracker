@@ -20,7 +20,7 @@ function setLabel(index, total) {
   return t(`Set ${index + 1} of ${total}`, `第 ${index + 1} 组，共 ${total} 组`);
 }
 
-function timerBoard(timer, actions, nextCue) {
+function timerBoard(timer, actions, nextCue, showRestCue) {
   const time = h("strong", {className: "station-clock", "data-station-timer": "", role: "timer", "aria-live": "off"});
   const caption = h("span", {className: "station-kicker", role: "status"});
   const progress = h("span", {className: "station-timer-fill"});
@@ -37,6 +37,7 @@ function timerBoard(timer, actions, nextCue) {
     h("div", {className: "station-rest-reading"}, caption, time),
     h("div", {className: "station-timer-track", "aria-hidden": "true"}, progress), controls);
   watchTimer(timer, seconds => {
+    showRestCue(seconds <= 10);
     if (nextCue) nextCue.hidden = seconds > 10;
     const reading = clockText(seconds);
     if (time.textContent !== reading) time.textContent = reading;
@@ -88,6 +89,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const index = selectedRow();
     return {view: view === "stack" && profile.id === "manual" ? "station" : view, exerciseId:"chest-press", phase, weights, unit,
       profileId: profile.id, pairedWeights: profile[otherUnit()], hasAddOn: Boolean(profile.addOn),
+      nextStationId: actions.nextStationId ?? null,
       addOnActive: addOn, plateCount: weights.length, plateIndex: index < 0 ? null : index};
   };
   const scene = gymScene(sceneState());
@@ -114,6 +116,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const options = h("div", {className: "station-option-menu"});
   if (active || confirming) options.append(command("discard-set", t("Discard this attempt", "放弃本次尝试"), () => update(discardChestSet)));
   else options.append(command("edit-sets", t("Edit sets", "编辑各组"), actions.editSets));
+  if (ready && actions.alternateEquipment) options.append(command("alternate-equipment",
+    t("Choose another chest press", "选择其他推胸机"), actions.alternateEquipment));
   if (actions.copyExercise && session.snapshot.workout && results.length) options.append(
     command("copy-exercise", t("Copy exercise for Claude", "复制这项训练给 Claude"), () => actions.copyExercise(exercise.id)));
   if (actions.wrapUp && nextIndex >= 0) options.append(command("wrap-up", t("Finish exercise here", "在此结束动作"), actions.wrapUp));
@@ -124,7 +128,10 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const nextCue = showRest && phase === "rest" && nextIndex >= 0
     ? h("span", {className:"station-up-next", hidden:true}, t(`Next · Chest press · Set ${nextIndex + 1}`, `下一组 · 推胸 · 第 ${nextIndex + 1} 组`)) : null;
   if (nextCue) markers.append(nextCue);
-  const rest = showRest ? timerBoard(timer, actions, nextCue) : null;
+  const rest = showRest ? timerBoard(timer, actions, nextCue, nearEnd => {
+    const restCue = !!actions.nextStationId && nearEnd;
+    if (scene.options.restCue !== restCue) scene.updateScene({restCue});
+  }) : null;
   if (!rest) watchTimer(timer, () => {});
   if (rest) deck.append(rest);
   deck.append(console, tools);
