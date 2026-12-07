@@ -146,9 +146,16 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     // Keep the readable tag beside the physical part throughout the camera move.
     const place = () => {
       if (view !== "station") return;
-      const pt = scene.screenPoint?.(type);
+      let pt = scene.screenPoint?.(type);
+      if(docked && scene.projection && scene.location.station) {
+        const {x,z}=scene.location.station;
+        const world=type==="stack" ? [x+.48,.68,z-.30] : [x-.23,.88,z-.11];
+        const [px,py]=scene.projection.project(world);
+        const bounds=scene.getBoundingClientRect();
+        pt={x:bounds.left+px,y:bounds.top+py};
+      }
       if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
-      const rect = station.getBoundingClientRect();
+      const rect = markers.getBoundingClientRect();
       button.style.setProperty("--point-x", (pt.x - rect.left) + "px");
       button.style.setProperty("--point-y", (pt.y - rect.top) + "px");
     };
@@ -160,11 +167,11 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const anotherSet = ready && unfinished && unfinished.exerciseId !== exercise.id;
     const start = () => {
       if (anotherSet || view !== "station") return;
-      if (chestWeightValue(weight) === null) { if (!docked) showStack(true); return; }
+      if (chestWeightValue(weight) === null) { showStack(true); return; }
       const time = Date.now(), chosenUnit = unit;
       update((draft, ex, slot) => startChestSet(draft, ex, slot, chosenUnit, time));
     };
-    const action = ready ? command("start-set", t("Start set", "开始本组"), start)
+    const action = ready ? command("start-set", docked ? t("Start exercise","开始动作") : t("Start set", "开始本组"), start)
       : primary("save-set", t("Save set", "保存本组"), () => update(saveChestSet));
     function validate() {
       action.disabled = chestWeightValue(weight) === null || (confirming && chestRepValue(reps) === null);
@@ -307,14 +314,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
         console.append(primary("resume-set", t("Resume unfinished chest press set", "继续尚未完成的推胸组"),
           () => actions.update(draft => { draft.cursor = {view:"exercise", exerciseId:unfinished.exerciseId, setIndex:unfinished.setIndex}; })));
       } else {
-        if (docked) {
-          open.classList.add("dock-pin");
-          action.classList.add("station-primary");
-          overview.append(h("div",{className:"press-actions"},open,action));
-        } else {
-          anchor("stack", open);
-          anchor("machine", action);
-        }
+        anchor("stack", open);
+        anchor("machine", action);
         scene.addEventListener("gym-machine", () => { primeTimerAudio(); start(); });
         scene.addEventListener("gym-stack", () => showStack(true));
         scene.addEventListener("gym-addon", () => toggleAddOn(!addOn));

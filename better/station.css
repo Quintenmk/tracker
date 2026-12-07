@@ -207,5 +207,14 @@ html[data-version="better"] [data-station="chest-press"] .station-deck {
 }
 html[data-version="better"] [data-station="chest-press"] .station-options[open] {position:static;}
 html[data-version="better"] [data-station="chest-press"] .station-workset {display:grid;grid-template-columns:1fr 1fr;gap:.45rem;}
-.press-actions {display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:.5rem;}
-.chest-station .dock-pin {background:#323b37;border:1px solid #788579;border-radius:.55rem;font-weight:650;}
+html[data-version="better"] [data-station="chest-press"] > tracker-gym-scene,
+html[data-version="better"] [data-station="chest-press"] .station-markers {grid-column:1;grid-row:2;}
+html[data-version="better"] [data-station="chest-press"] .station-markers {position:relative;inset:auto;min-height:0;}
+html[data-version="better"] [data-station="chest-press"] .station-marker {
+  --tag-width:min(8rem,40vw);position:absolute;width:var(--tag-width);
+  left:clamp(.3rem,calc(var(--point-x,50%) - var(--tag-width)/2),calc(100% - var(--tag-width) - .3rem));
+  top:clamp(0px,calc(var(--point-y,50%) - 24px),calc(100% - 48px));
+}
+html[data-version="better"] [data-station="chest-press"] .station-marker::before {display:none;}
+
+html[data-version="better"] [data-station="chest-press"]:has([data-camera-moving="true"]) .station-marker {visibility:hidden;}

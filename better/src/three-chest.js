@@ -194,14 +194,16 @@ export function chestRenderer(host) {
     camera.fov=T.MathUtils.radToDeg(2*Math.atan(height/(2*distance*scale)));
     camera.setViewOffset(width,height,(.5-fx)*width,(.5-fy)*height,width,height);
     if(canvas.clientWidth && (canvas.width!==Math.floor(width*renderer.getPixelRatio()) || canvas.height!==Math.floor(height*renderer.getPixelRatio()))) renderer.setSize(width,height,false);
-    decals.hidden=!(detail && Math.abs(angle)<.04 && Math.abs(elevation)<.03);
+    // Keep the same crisp lettering as the selector camera pulls back.
+    const nearSelector=!floor && !configured && Math.abs(angle)<.10 && Math.abs(elevation)<.16;
+    decals.hidden=!(nearSelector || detail && Math.abs(angle)<.04 && Math.abs(elevation)<.03);
     // At room scale a glyph can be only two pixels high, even on a sharp display.
     // Use the physical plate face until lettering has enough screen space.
     camera.updateMatrixWorld();
     plates.children.forEach((plate,i)=>{
       const center=corners[0].copy(plate.position).add(model.position).applyMatrix4(camera.matrixWorldInverse);
       const screenHeight=height*.5*camera.projectionMatrix.elements[5]*plate.scale.y/-center.z;
-      plate.material[4].map=decals.hidden && screenHeight>=16 ? textures[i] : bareFace;
+      plate.material[4].map=decals.hidden && !options.chestDock && screenHeight>=16 ? textures[i] : bareFace;
     });
     renderer.render(scene,camera);
     if(!decals.hidden) plates.children.forEach((plate,i)=>placeDecal(plate,i,i===index,width,height,pitch));
