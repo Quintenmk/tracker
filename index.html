@@ -65,13 +65,37 @@
           button.onclick = () => location.reload();
           status.replaceChildren(reason, document.createElement("br"), button);
         }
+        async function recoverShell() {
+          const scope = new URL("./", location.href).href;
+          const retryKey = "tracker-recover:" + scope;
+          if (!navigator.onLine || !navigator.serviceWorker || sessionStorage.getItem(retryKey)) return;
+          sessionStorage.setItem(retryKey, "1");
+          // A failed import can prevent the normal app startup from installing this edition.
+          const registration = await navigator.serviceWorker.register(new URL("service-worker.js", scope), {
+            scope, updateViaCache: "none"
+          });
+          if (!registration.installing && !registration.waiting) await registration.update();
+          const worker = registration.installing || registration.waiting || registration.active;
+          if (!worker) return;
+          function retryWhenReady() {
+            if (worker.state === "activated") location.reload();
+            if (worker.state === "activated" || worker.state === "redundant") {
+              worker.removeEventListener("statechange", retryWhenReady);
+            }
+          }
+          worker.addEventListener("statechange", retryWhenReady);
+          retryWhenReady();
+        }
         const slow = setTimeout(() => offerRetry(message("Tracker is taking longer than usual to open.", "训练记录打开时间较长。")), 12000);
-        import("./src/app.js").catch(error => {
+        import("./src/app.js").then(() => {
+          try { sessionStorage.removeItem("tracker-recover:" + new URL("./", location.href).href); } catch {}
+        }).catch(error => {
           clearTimeout(slow);
           const reason = location.protocol === "file:"
             ? message("Open Tracker from its website address in Chrome.", "请使用 Chrome 通过网站地址打开训练记录。")
             : message("Chrome could not load Tracker.", "浏览器未能加载训练记录。") + " " + error.message;
           offerRetry(reason);
+          recoverShell().catch(() => {});
         }).finally(() => clearTimeout(slow));
       })();
     </script>
