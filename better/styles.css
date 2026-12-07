@@ -405,7 +405,7 @@ body { background: #222929; }
 .gym-replay .field { margin: .5rem 0; }
 
 @media (max-width:740px), (pointer:coarse) and (max-height:600px) {
-  html[data-version="better"]:not([data-watch="true"]) body:is([data-surface="phone"], :not([data-surface])) {
+  html:not([data-watch="true"]) body:is([data-surface="phone"], :not([data-surface])) {
     #gym-world, #lobby-caption, .phone-time, .phone-speaker, .phone-grip, .explore-link { display:none; }
     #game-phone {
       inset:0; width:100%; height:100dvh; max-height:none; transform:none; animation:none;

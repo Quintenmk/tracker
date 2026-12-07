@@ -1,9 +1,9 @@
-const RELEASE = "a8657ac2c94aafb3";
+const RELEASE = "b2d14792e5ceb322";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
 const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
-const APP_SHELL = [
+const APP_SHELL = ["./src/three.js", "./src/three-chest.js",
   "./", "./index.html", "./styles.css", "./gym-scene.css", "./station.css", "./manifest.webmanifest",
   "./icons/workout-180.png", "./icons/workout-192.png", "./icons/workout-512.png",
   "./icons/splash-750x1334.png", "./icons/splash-1125x2436.png", "./icons/splash-1170x2532.png",
