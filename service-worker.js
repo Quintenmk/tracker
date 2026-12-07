@@ -1,7 +1,8 @@
-const RELEASE = "57e207682a54bd71";
+const RELEASE = "0bc0b31b394476f7";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
+const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
 const APP_SHELL = [
   "./", "./index.html", "./styles.css", "./gym-scene.css", "./station.css", "./manifest.webmanifest",
   "./icons/workout-180.png", "./icons/workout-192.png", "./icons/workout-512.png",
@@ -60,6 +61,16 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   const { request } = event;
   if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
+  const url = new URL(request.url);
+  if (url.pathname === BETTER_PATH.slice(0, -1)) {
+    if (request.mode === "navigate") {
+      url.pathname = BETTER_PATH;
+      event.respondWith(Response.redirect(url.href, 308));
+    }
+    return;
+  }
+  // The nested app installs its own shell. First visits still go through the parent worker.
+  if (url.pathname.startsWith(BETTER_PATH)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const asset = request.mode === "navigate" ? new URL("./index.html", self.registration.scope).href : request.url;

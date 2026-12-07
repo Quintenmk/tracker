@@ -24,7 +24,7 @@ import {
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
 import { renderHistoricalEditor, renderHistorySets, workoutHistory } from "./history.js";
 import { renderInformation } from "./info.js";
-import { activeLanguage, editionLanguage, isChinese, t } from "./i18n.js";
+import { activeLanguage, editionLanguage, isBetterEdition, isChinese, t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
 
 const main = document.querySelector("#app");
@@ -124,9 +124,9 @@ function updateOfflineStatus() {
 function applyLanguage(preference) {
   const language = preference ?? editionLanguage();
   document.documentElement.lang = language;
-  document.title = t("Tracker", "训练记录");
+  document.title = isBetterEdition() ? "Tracker Better" : t("Tracker", "训练记录");
   document.querySelector("#brand-name").textContent = document.title;
-  document.querySelector(".wordmark").setAttribute("aria-label", t("Tracker home", "训练记录首页"));
+  document.querySelector(".wordmark").setAttribute("aria-label", t(document.title + " home", document.title + "首页"));
   nav.setAttribute("aria-label", t("Main", "主导航"));
   updateNotice.setAttribute("aria-label", t("Tracker update", "应用更新"));
   updateOfflineStatus();
@@ -873,10 +873,14 @@ function renderUpdate() {
 async function prepareOffline() {
   try {
     if (!navigator.serviceWorker) throw new Error(t("Service worker unavailable", "此浏览器当前无法启用离线功能。"));
-    const registration = await navigator.serviceWorker.getRegistration()
-      ?? await navigator.serviceWorker.register("./service-worker.js", { updateViaCache: "none" });
+    const scope = new URL("./", document.baseURI).href;
+    const script = new URL("./service-worker.js", scope).href;
+    const existing = await navigator.serviceWorker.getRegistration(scope);
+    const registration = existing?.scope === scope && [existing.active, existing.waiting, existing.installing]
+      .some(worker => worker?.scriptURL === script) ? existing
+      : await navigator.serviceWorker.register(script, {scope, updateViaCache:"none"});
     const reportWaiting = () => {
-      if (!registration.waiting || !navigator.serviceWorker.controller) return;
+      if (registration.waiting?.scriptURL !== script || navigator.serviceWorker.controller?.scriptURL !== script) return;
       waitingWorker = registration.waiting;
       renderUpdate();
     };
@@ -888,13 +892,27 @@ async function prepareOffline() {
     observe();
     reportWaiting();
     navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (navigator.serviceWorker.controller?.scriptURL !== script) return;
       waitingWorker = null;
       renderUpdate();
       if (reloadRequested && canReload() && !failedChanges.length) location.reload();
       reloadRequested = false;
     });
     if (navigator.onLine) registration.update().catch(() => {});
-    await navigator.serviceWorker.ready;
+    // A broader registration can already be ready while this edition is still caching its files.
+    const worker = [registration.active, registration.waiting, registration.installing]
+      .find(candidate => candidate?.scriptURL === script);
+    if (!worker) throw new Error("Offline installation is unavailable");
+    if (worker.state !== "activated") await new Promise((resolve, reject) => {
+      const check = () => {
+        if (worker.state !== "activated" && worker.state !== "redundant") return;
+        worker.removeEventListener("statechange", check);
+        if (worker.state === "activated") resolve();
+        else reject(new Error("Offline installation did not complete"));
+      };
+      worker.addEventListener("statechange", check);
+      check();
+    });
     offlineStatus = "ready";
   } catch {
     offlineStatus = "unavailable";
