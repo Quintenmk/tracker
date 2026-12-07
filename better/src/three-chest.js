@@ -111,7 +111,12 @@ export function chestRenderer(host) {
     left.set(-.174,pitch*.45,.112).add(plate.position).add(model.position).project(camera);
     right.set(.174,-pitch*.45,.112).add(plate.position).add(model.position).project(camera);
     const el=decals.children[index], w=(right.x-left.x)*width/2, h=(left.y-right.y)*height/2;
-    el.style.cssText="left:"+(1+left.x)*width/2+"px;top:"+(1-left.y)*height/2+"px;width:"+w+"px;height:"+h+"px;font-size:"+Math.min(h*.70,w*.082)+"px";
+    const snap=n=>Math.round(n*devicePixelRatio)/devicePixelRatio;
+    el.style.left=snap((1+left.x)*width/2)+"px";
+    el.style.top=snap((1-left.y)*height/2)+"px";
+    el.style.width=snap(w)+"px";
+    el.style.height=snap(h)+"px";
+    el.style.fontSize=Math.max(1,Math.floor(Math.min(h*.78,w*.079,26)))+"px";
     el.classList.toggle("selected",selected);
   }
   const bore=document.createElement("canvas"); bore.width=384; bore.height=48;
@@ -125,14 +130,22 @@ export function chestRenderer(host) {
     plates.clear(); decals.replaceChildren();
     textures.splice(0).forEach(t=>t.dispose());
   }
+  function loadLabel(value,unit) {
+    const group=document.createElement("span");
+    if(value!=null) {
+      const suffix=document.createElement("small");
+      suffix.textContent=unit;
+      group.append(String(value),document.createTextNode(" "),suffix);
+    }
+    return group;
+  }
   function buildRows(weights,paired,unit,count,pitch) {
     clearRows();
     for(let i=0;i<count;i++) {
       const decal=document.createElement("div");
-      const secondary=document.createElement("span"), primary=document.createElement("span");
-      secondary.textContent=paired?.[i]!=null ? paired[i]+" "+(unit==="kg"?"lb":"kg") : "";
-      primary.textContent=weights?.[i]!=null ? weights[i]+" "+unit : "";
-      decal.append(secondary,document.createElement("i"),primary); decals.append(decal);
+      const otherUnit=unit==="kg"?"lb":"kg";
+      decal.append(loadLabel(paired?.[i],otherUnit),loadLabel(weights?.[i],unit));
+      decals.append(decal);
       const label=document.createElement("canvas"); label.width=768; label.height=96;
       const ctx=label.getContext("2d");
       ctx.fillStyle="#333a39"; ctx.fillRect(0,0,768,96);
@@ -182,7 +195,14 @@ export function chestRenderer(host) {
     camera.setViewOffset(width,height,(.5-fx)*width,(.5-fy)*height,width,height);
     if(canvas.clientWidth && (canvas.width!==Math.floor(width*renderer.getPixelRatio()) || canvas.height!==Math.floor(height*renderer.getPixelRatio()))) renderer.setSize(width,height,false);
     decals.hidden=!(detail && Math.abs(angle)<.04 && Math.abs(elevation)<.03);
-    plates.children.forEach((plate,i)=>{plate.material[4].map=decals.hidden ? textures[i] : bareFace;});
+    // At room scale a glyph can be only two pixels high, even on a sharp display.
+    // Use the physical plate face until lettering has enough screen space.
+    camera.updateMatrixWorld();
+    plates.children.forEach((plate,i)=>{
+      const center=corners[0].copy(plate.position).add(model.position).applyMatrix4(camera.matrixWorldInverse);
+      const screenHeight=height*.5*camera.projectionMatrix.elements[5]*plate.scale.y/-center.z;
+      plate.material[4].map=decals.hidden && screenHeight>=16 ? textures[i] : bareFace;
+    });
     renderer.render(scene,camera);
     if(!decals.hidden) plates.children.forEach((plate,i)=>placeDecal(plate,i,i===index,width,height,pitch));
   }

@@ -34,8 +34,12 @@ tracker-gym-scene canvas {
 tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }
 
 .chest-decals {position:absolute;inset:0;pointer-events:none;overflow:hidden;}
-.chest-decals > div {position:absolute;display:grid;grid-template-columns:1fr .12fr 1fr;align-items:center;
-  color:#f3f4ed;font:650 1rem/1 system-ui,sans-serif;
-  white-space:nowrap;letter-spacing:0;}
-.chest-decals span {text-align:center;}
-.chest-decals .selected {color:#ffdc89;}
+.chest-decals > div {
+  position:absolute;display:grid;grid-template-columns:1fr 1fr;align-items:center;
+  font:600 1rem/1 system-ui,sans-serif;font-variant-numeric:lining-nums tabular-nums;
+  letter-spacing:normal;white-space:nowrap;color:#fafaf5;
+}
+.chest-decals span {text-align:right;padding-right:19%;}
+.chest-decals span:first-child {color:#ced3ce;}
+.chest-decals small {display:inline-block;width:1.55em;text-align:left;font-size:.73em;font-weight:500;}
+.chest-decals .selected span {color:#ffdc89;}
