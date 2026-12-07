@@ -32,3 +32,10 @@ tracker-gym-scene canvas {
   tracker-gym-scene, tracker-gym-scene:active { cursor: default; }
 }
 tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }
+
+.chest-decals {position:absolute;inset:0;pointer-events:none;overflow:hidden;}
+.chest-decals > div {position:absolute;display:grid;grid-template-columns:1fr .12fr 1fr;align-items:center;
+  color:#f3f4ed;font:650 1rem/1 system-ui,sans-serif;
+  white-space:nowrap;letter-spacing:0;}
+.chest-decals span {text-align:center;}
+.chest-decals .selected {color:#ffdc89;}

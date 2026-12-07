@@ -62,6 +62,13 @@ function cameraFor(view, width, height, count, row, orbit, {room,station}, motio
   const x = station?.x ?? 0, z = station?.z ?? 0;
   const centre = !station ? 1.10 : station === chest ? .80 : Math.max(.19,modelAt(station).height*.49);
   const rise = centre < .65 ? .65 : 0;
+  if(options.chestDock && view==="station") {
+    return [x+.05,.80,z,.24+orbit,4.7,.74,Math.min(width*.60,height*.51),.5,.51];
+  }
+  if(options.chestDock && view==="stack") {
+    const scale=Math.min(width/.56,height*.18/stackPitch(count),62/stackPitch(count));
+    return [x+stackX,stackY(row,count),z+plateFace,0,1.8,0,scale,.5,.5];
+  }
   if (view === "floor" && !station) return overviewCamera(room,width,height,orbit);
   if (view === "station" && station && options.equipmentFocus && options.equipmentSetup) {
     const setup=options.equipmentSetup;
@@ -872,7 +879,9 @@ export function gymScene(options = {}) {
         listen("lostpointercapture", () => { drag = null; });
         this.redraw();
       }
-      get rowPixels() { return Math.max(49,Math.min(69,this.clientHeight*.067)); }
+      get rowPixels() {
+        if(this.options.chestDock) return Math.min(this.clientWidth/.56*stackPitch(this.plateCount),this.clientHeight*.18,62);
+        return Math.max(49,Math.min(69,this.clientHeight*.067)); }
       get isScrollingStack() {
         return this.options.view==="stack" || this.options.equipmentFocus && this.options.equipmentSetup?.rows?.length &&
           equipmentAnchor(this.location.station?.model,this.options.equipmentSetup).pitch>0;
@@ -1092,6 +1101,7 @@ export function gymScene(options = {}) {
               } catch {this.threeFailed=true; threePress=false;}
             }
             this.threePress.canvas.style.display=threePress ? "block" : "none";
+            if(!threePress) this.threePress.decals.hidden=true;
           }
           this.dataset.renderer=threePress ? "three" : "canvas";
           this.projection=draw(this.canvas, {...this.options,threePress:threePress ? this.threePress : null,equipmentSetup:setup,adjustment,beltTravel,routeProgress,

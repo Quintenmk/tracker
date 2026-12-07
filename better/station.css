@@ -186,3 +186,26 @@
   .station-confirm .station-result-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .station-sheet-heading { flex-wrap:wrap; }
 }
+
+/* Reserve camera space above the controls, including when labels wrap. */
+html[data-version="better"] .chest-station[data-station="chest-press"] {
+  display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+}
+html[data-version="better"] [data-station="chest-press"] > .station-heading {
+  grid-row:1; position:relative; inset:auto; margin:max(.5rem,env(safe-area-inset-top)) var(--edge) .35rem;
+}
+html[data-version="better"] [data-station="chest-press"] > tracker-gym-scene {
+  position:relative; inset:auto; grid-row:2; min-height:0;
+}
+html[data-version="better"] [data-station="chest-press"] .station-interface {
+  display:contents;
+}
+html[data-version="better"] [data-station="chest-press"] .station-deck {
+  grid-row:3; position:relative; inset:auto; justify-self:center;
+  width:min(32rem,calc(100% - 2 * var(--edge))); max-height:43dvh; overflow:auto;
+  margin:.3rem 0 max(.4rem,env(safe-area-inset-bottom)); gap:.25rem;
+}
+html[data-version="better"] [data-station="chest-press"] .station-options[open] {position:static;}
+html[data-version="better"] [data-station="chest-press"] .station-workset {display:grid;grid-template-columns:1fr 1fr;gap:.45rem;}
+.press-actions {display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:.5rem;}
+.chest-station .dock-pin {background:#323b37;border:1px solid #788579;border-radius:.55rem;font-weight:650;}

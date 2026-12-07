@@ -1,5 +1,5 @@
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { isBetterEdition, t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
 import { adjustTimer, clockText, primeTimerAudio, remainingSeconds, skipTimer, watchTimer } from "./timer.js";
 import { gymScene } from "./gym-scene.js";
@@ -75,6 +75,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const ready = phase === "ready";
   const active = phase === "active";
   const confirming = phase === "confirm";
+  const docked=isBetterEdition();
+  let pinReturn;
   let view = "station";
   let unit = state.unit;
   let weight = state.weight;
@@ -87,7 +89,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const selectedRow = () => pinRow ?? (profile.id === "custom-step" ? weights.indexOf(chestWeightValue(weight)) : -1);
   const sceneState = () => {
     const index = selectedRow();
-    return {view: view === "stack" && profile.id === "manual" ? "station" : view, exerciseId:"chest-press", phase, weights, unit,
+    return {chestDock:docked, view: view === "stack" && profile.id === "manual" ? "station" : view, exerciseId:"chest-press", phase, weights, unit,
       profileId: profile.id, pairedWeights: profile[otherUnit()], hasAddOn: Boolean(profile.addOn),
       nextStationId: actions.nextStationId ?? null,
       addOnActive: addOn, plateCount: weights.length, plateIndex: index < 0 ? null : index};
@@ -158,7 +160,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const anotherSet = ready && unfinished && unfinished.exerciseId !== exercise.id;
     const start = () => {
       if (anotherSet || view !== "station") return;
-      if (chestWeightValue(weight) === null) { showStack(true); return; }
+      if (chestWeightValue(weight) === null) { if (!docked) showStack(true); return; }
       const time = Date.now(), chosenUnit = unit;
       update((draft, ex, slot) => startChestSet(draft, ex, slot, chosenUnit, time));
     };
@@ -228,6 +230,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
 
     function showStack(visible) {
       if (!ready) return;
+      clearTimeout(pinReturn);
       view = visible ? "stack" : "station";
       station.dataset.view = view;
       selector.hidden = !visible;
@@ -285,7 +288,10 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       if (view !== "stack" || !weights.includes(value)) return;
       selectRow(weights.indexOf(value), addOn);
       navigator.vibrate?.(12);
-      showStack(false);
+      if(docked && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        clearTimeout(pinReturn);
+        pinReturn=setTimeout(()=>{if(station.isConnected && view==="stack") showStack(false);},460);
+      } else showStack(false);
     }
     function fillList() {
       rack.replaceChildren(...weights.map((value, i) => h("button", {type:"button", "data-pin-weight": value,
@@ -301,8 +307,14 @@ export function renderChestStation(session, exercise, unfinished, actions) {
         console.append(primary("resume-set", t("Resume unfinished chest press set", "继续尚未完成的推胸组"),
           () => actions.update(draft => { draft.cursor = {view:"exercise", exerciseId:unfinished.exerciseId, setIndex:unfinished.setIndex}; })));
       } else {
-        anchor("stack", open);
-        anchor("machine", action);
+        if (docked) {
+          open.classList.add("dock-pin");
+          action.classList.add("station-primary");
+          overview.append(h("div",{className:"press-actions"},open,action));
+        } else {
+          anchor("stack", open);
+          anchor("machine", action);
+        }
         scene.addEventListener("gym-machine", () => { primeTimerAudio(); start(); });
         scene.addEventListener("gym-stack", () => showStack(true));
         scene.addEventListener("gym-addon", () => toggleAddOn(!addOn));

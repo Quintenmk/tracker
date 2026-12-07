@@ -6,7 +6,7 @@ export function chestRenderer(host) {
   const canvas = renderer.domElement;
   canvas.style.cssText = "position:absolute;inset:0;pointer-events:none";
   host.append(canvas);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const ray = new T.Raycaster(), model = new T.Group(), frame = new T.Group();
   scene.add(model, new T.HemisphereLight(0xfff4da, 0x879995, 2));
@@ -15,6 +15,11 @@ export function chestRenderer(host) {
   light.position.set(-2,4,3);
   scene.add(light);
   const box = new T.BoxGeometry(), cylinder = new T.CylinderGeometry(1,1,1,20);
+  const knob=new T.SphereGeometry(1,20,12);
+  const railPath=new T.CatmullRomCurve3([
+    [0,0,0],[.008,.15,-.13],[.036,.36,-.23],[.046,.59,-.31],[.045,.90,-.32]
+  ].map(p=>new T.Vector3(...p)));
+  const armTube=new T.TubeGeometry(railPath,24,.035,12,false);
   const materials = new Map(), textures = [];
   function material(color) {
     if (!materials.has(color)) materials.set(color,new T.MeshStandardMaterial({
@@ -37,9 +42,9 @@ export function chestRenderer(host) {
   // Rounded bonded pads share a beveled perimeter under the station lighting.
   const padShape=new T.Shape();
   padShape.moveTo(-.38,-.47); padShape.lineTo(.38,-.47);
-  padShape.quadraticCurveTo(.47,-.47,.47,-.36); padShape.lineTo(.47,.36);
-  padShape.quadraticCurveTo(.47,.47,.36,.47); padShape.lineTo(-.36,.47);
-  padShape.quadraticCurveTo(-.47,.47,-.47,.36); padShape.lineTo(-.47,-.36);
+  padShape.quadraticCurveTo(.47,-.47,.47,-.36); padShape.lineTo(.405,.35);
+  padShape.quadraticCurveTo(.395,.47,.29,.47); padShape.lineTo(-.29,.47);
+  padShape.quadraticCurveTo(-.395,.47,-.405,.35); padShape.lineTo(-.47,-.36);
   padShape.quadraticCurveTo(-.47,-.47,-.38,-.47);
   const pad=new T.ExtrudeGeometry(padShape,{depth:.8,bevelThickness:.1,bevelSize:.025,bevelSegments:3});
   pad.center();
@@ -58,33 +63,84 @@ export function chestRenderer(host) {
     const x=seatX+side*.32, arm=new T.Group();
     frame.add(arm); arms.push(arm); arm.position.set(x,.13,.46);
     bar(frame,[x,.07,-.48],[x,.13,.46],.04,steel);
-    bar(arm,[0,0,0],[side*.04,.49,-.30],.037,steel);
-    bar(arm,[side*.04,.49,-.30],[side*.04,.92,-.32],.034,steel);
-    bar(arm,[side*.04,.90,-.32],[-side*.14,.90,-.24],.035,rubber);
+    mesh(arm,armTube,steel,[0,0,0],[side,1,1],"machine");
+    bar(frame,[x-.052,.13,.46],[x+.052,.13,.46],.059,graphite);
+    bar(frame,[x-.058,.13,.46],[x+.058,.13,.46],.034,steel);
+    const gripX=side*.045;
+    bar(arm,[gripX,.80,-.32],[gripX,1.02,-.32],.032,steel);
+    bar(arm,[gripX,.93,-.32],[gripX,1.035,-.32],.035,rubber);
+    mesh(arm,knob,yellow,[gripX,1.04,-.32],[.031,.016,.031],"machine");
+    bar(arm,[gripX,.89,-.32],[-side*.15,.91,-.24],.025,steel);
+    bar(arm,[side*.005,.895,-.30],[-side*.15,.91,-.24],.032,rubber);
+  }
+  mesh(model,box,graphite,[.48,.81,-.565],[.45,1.45,.08],"stack");
+  for(const x of [.256,.704]) {
+    mesh(model,box,graphite,[x,.81,-.435],[.047,1.46,.28],"stack");
+    bar(model,[x,.11,-.303],[x,1.53,-.303],.024,steel,"stack");
   }
   for(const x of [.27,.69]) bar(model,[x,.09,-.48],[x,1.53,-.48],.035,steel,"stack");
   for(const x of [.39,.57]) bar(model,[x,.09,-.42],[x,1.53,-.42],.012,steel,"stack");
   for(const y of [.08,1.55]) mesh(model,box,graphite,[.48,y,-.42],[.5,.1,.34],"stack");
   const pin=mesh(model,cylinder,yellow,[.48,0,-.28],[.024,.08,.024],"stack");
   pin.rotation.x=Math.PI/2;
+  const cap=mesh(model,knob,yellow,[0,0,0],[.022,.022,.016],"stack");
+  const cable=[];
+  for(let i=0;i<16;i++) cable.push(mesh(model,cylinder,rubber,[0,0,0],[.003,1,.003],"stack"));
+  const up=new T.Vector3(0,1,0), a=new T.Vector3(), b=new T.Vector3(), delta=new T.Vector3();
+  function placeCable() {
+    a.set(.31,.14,-.27);
+    cable.forEach((link,i)=>{
+      const t=(i+1)/cable.length;
+      b.set(.31+.17*t,.14+(pin.position.y-.14)*t-.085*Math.sin(Math.PI*t),
+        -.27+(cap.position.z+.27)*t+.038*Math.sin(Math.PI*t));
+      delta.subVectors(b,a);
+      link.position.copy(a).lerp(b,.5);
+      link.scale.y=delta.length();
+      link.quaternion.setFromUnitVectors(up,delta.normalize());
+      a.copy(b);
+    });
+  }
   const addon=mesh(model,box,yellow,[.48,0,-.30],[.13,.027,.055],"addon");
   const plates=new T.Group(); model.add(plates);
+  // Screen-space lettering stays sharp at phone resolution in the front-on selector.
+  const decals=document.createElement("div");
+  decals.className="chest-decals"; host.append(decals);
+  const corners=[new T.Vector3(),new T.Vector3()];
+  function placeDecal(plate,index,selected,width,height,pitch) {
+    const [left,right]=corners;
+    left.set(-.174,pitch*.45,.112).add(plate.position).add(model.position).project(camera);
+    right.set(.174,-pitch*.45,.112).add(plate.position).add(model.position).project(camera);
+    const el=decals.children[index], w=(right.x-left.x)*width/2, h=(left.y-right.y)*height/2;
+    el.style.cssText="left:"+(1+left.x)*width/2+"px;top:"+(1-left.y)*height/2+"px;width:"+w+"px;height:"+h+"px;font-size:"+Math.min(h*.70,w*.082)+"px";
+    el.classList.toggle("selected",selected);
+  }
+  const bore=document.createElement("canvas"); bore.width=384; bore.height=48;
+  const ink=bore.getContext("2d"); ink.fillStyle="#353b38"; ink.fillRect(0,0,384,48);
+  ink.fillStyle="#161b19"; ink.strokeStyle="#969d91"; ink.lineWidth=1.5;
+  ink.beginPath(); ink.arc(192,24,8.5,0,Math.PI*2); ink.fill(); ink.stroke();
+  const bareFace=new T.CanvasTexture(bore); bareFace.colorSpace=T.SRGBColorSpace;
   let signature, detail, configured, locked, floor;
   function clearRows() {
     for(const row of plates.children) row.material[4].dispose();
-    plates.clear();
+    plates.clear(); decals.replaceChildren();
     textures.splice(0).forEach(t=>t.dispose());
   }
   function buildRows(weights,paired,unit,count,pitch) {
     clearRows();
     for(let i=0;i<count;i++) {
-      const label=document.createElement("canvas"); label.width=512; label.height=64;
+      const decal=document.createElement("div");
+      const secondary=document.createElement("span"), primary=document.createElement("span");
+      secondary.textContent=paired?.[i]!=null ? paired[i]+" "+(unit==="kg"?"lb":"kg") : "";
+      primary.textContent=weights?.[i]!=null ? weights[i]+" "+unit : "";
+      decal.append(secondary,document.createElement("i"),primary); decals.append(decal);
+      const label=document.createElement("canvas"); label.width=768; label.height=96;
       const ctx=label.getContext("2d");
-      ctx.fillStyle="#333a39"; ctx.fillRect(0,0,512,64);
-      ctx.fillStyle="#eff1e9"; ctx.font="bold 34px system-ui"; ctx.textBaseline="middle";
-      if(paired?.[i]!=null) ctx.fillText(paired[i]+" "+(unit==="kg"?"lb":"kg"),12,32);
-      if(weights?.[i]!=null) ctx.fillText(weights[i]+" "+unit,288,32);
-      ctx.fillStyle="#111716"; ctx.beginPath(); ctx.arc(256,32,12,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#333a39"; ctx.fillRect(0,0,768,96);
+      ctx.fillStyle="#59605e"; ctx.fillRect(0,0,768,3);
+      ctx.fillStyle="#eff1e9"; ctx.font="650 61px system-ui"; ctx.textBaseline="middle";
+      if(paired?.[i]!=null) ctx.fillText(paired[i]+" "+(unit==="kg"?"lb":"kg"),22,51);
+      if(weights?.[i]!=null) ctx.fillText(weights[i]+" "+unit,425,51);
+      ctx.fillStyle="#111716"; ctx.beginPath(); ctx.arc(384,48,17,0,Math.PI*2); ctx.fill(); ctx.strokeStyle="#90968c"; ctx.lineWidth=3; ctx.stroke();
       const map=new T.CanvasTexture(label); map.colorSpace=T.SRGBColorSpace; textures.push(map);
       const side=material(graphite), face=new T.MeshBasicMaterial({map});
       const row=new T.Mesh(box,[side,side,side,side,face,side]);
@@ -104,9 +160,16 @@ export function chestRenderer(host) {
     const index=configured ? setup.rowIndex : options.plateIndex, position=options.armPosition ?? 0;
     const y=i=>.16+(count-i-.5)*pitch;
     const motion=configured ? options.adjustment : options.pinMotion;
-    plates.children.forEach((plate,i)=>plate.position.y=y(i)+(index!=null && i<=index ? position*.065 : 0));
+    plates.children.forEach((plate,i)=>{
+      plate.position.y=y(i)+(index!=null && i<=index ? position*.065 : 0);
+      plate.material[4].color.setHex(i===index ? 0xffc653 : 0xffffff);
+    });
     pin.visible=Number.isInteger(index) && index>=0;
     pin.position.set(.48,y(motion?.row ?? index ?? 0)+position*.065,-.276+(motion?.offset ?? 0));
+    cap.visible=pin.visible;
+    cap.position.copy(pin.position); cap.position.z+=.043;
+    cable.forEach(link=>link.visible=pin.visible);
+    if(pin.visible) placeCable();
     addon.visible=configured ? setup.trimCount>1 : !!options.hasAddOn;
     addon.position.set((setup?.trimIndex || options.addOnActive) ? .55 : .41,y(0)+.07,-.29);
     arms.forEach(arm=>arm.rotation.x=position*.26);
@@ -118,11 +181,25 @@ export function chestRenderer(host) {
     camera.fov=T.MathUtils.radToDeg(2*Math.atan(height/(2*distance*scale)));
     camera.setViewOffset(width,height,(.5-fx)*width,(.5-fy)*height,width,height);
     if(canvas.clientWidth && (canvas.width!==Math.floor(width*renderer.getPixelRatio()) || canvas.height!==Math.floor(height*renderer.getPixelRatio()))) renderer.setSize(width,height,false);
+    decals.hidden=!(detail && Math.abs(angle)<.04 && Math.abs(elevation)<.03);
+    plates.children.forEach((plate,i)=>{plate.material[4].map=decals.hidden ? textures[i] : bareFace;});
     renderer.render(scene,camera);
+    if(!decals.hidden) plates.children.forEach((plate,i)=>placeDecal(plate,i,i===index,width,height,pitch));
   }
   function hit(x,y) {
     const rect=canvas.getBoundingClientRect();
     ray.setFromCamera({x:2*(x-rect.left)/rect.width-1,y:1-2*(y-rect.top)/rect.height},camera);
+    // Include the seams in a plate's touch area. The tether cannot intercept a row tap.
+    if(detail && !locked && plates.children.length) {
+      const front=plates.children[0].getWorldPosition(new T.Vector3());
+      front.z+=.111;
+      const point=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,0,1),-front.z),new T.Vector3());
+      const pitch=plates.children[0].scale.y/.90;
+      if(point && Math.abs(point.x-front.x)<=.18) {
+        const index=Math.round((front.y-point.y)/pitch);
+        if(index>=0 && index<plates.children.length) return {kind:configured?"equipment-row":"plate",index,stationId:"chest-press"};
+      }
+    }
     const mesh=ray.intersectObjects(model.children,true).find(({object})=>object.visible && object.parent.visible && (frame.visible || !arms.includes(object.parent)))?.object;
     if(!mesh || (!frame.visible && arms.includes(mesh.parent))) return null;
     if(floor) return {kind:"machine",stationId:"chest-press"};
@@ -147,8 +224,8 @@ export function chestRenderer(host) {
     return result;
   }
   function dispose() {
-    clearRows(); materials.forEach(m=>m.dispose()); box.dispose(); cylinder.dispose(); pad.dispose();
-    renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
+    clearRows(); bareFace.dispose(); materials.forEach(m=>m.dispose()); box.dispose(); cylinder.dispose(); pad.dispose(); knob.dispose(); armTube.dispose();
+    renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); decals.remove();
   }
-  return {render,hit,screenPoint,dispose,canvas};
+  return {render,hit,screenPoint,dispose,canvas,decals};
 }
