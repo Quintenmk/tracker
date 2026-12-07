@@ -69,7 +69,7 @@ export function chestRenderer(host) {
   pin.rotation.x=Math.PI/2;
   const addon=mesh(model,box,yellow,[.48,0,-.30],[.13,.027,.055],"addon");
   const plates=new T.Group(); model.add(plates);
-  let signature, detail, configured, locked;
+  let signature, detail, configured, locked, floor;
   function clearRows() {
     for(const row of plates.children) row.material[4].dispose();
     plates.clear();
@@ -94,6 +94,7 @@ export function chestRenderer(host) {
   }
   function render(options,pose,station,width,height) {
     const setup=options.equipmentSetup;
+    floor=options.view==="floor";
     configured=!!setup; locked=["active","confirm"].includes(options.phase);
     detail=options.view==="stack" || !!options.equipmentFocus;
     const weights=setup?.rows ?? options.weights, paired=setup?.pairedRows ?? options.pairedWeights;
@@ -124,6 +125,7 @@ export function chestRenderer(host) {
     ray.setFromCamera({x:2*(x-rect.left)/rect.width-1,y:1-2*(y-rect.top)/rect.height},camera);
     const mesh=ray.intersectObjects(model.children,true).find(({object})=>object.visible && object.parent.visible && (frame.visible || !arms.includes(object.parent)))?.object;
     if(!mesh || (!frame.visible && arms.includes(mesh.parent))) return null;
+    if(floor) return {kind:"machine",stationId:"chest-press"};
     let {kind,index}=mesh.userData;
     if(mesh===pin && detail) {kind="plate"; index=plates.children.reduce((best,p,i,a)=>Math.abs(p.position.y-pin.position.y)<Math.abs(a[best].position.y-pin.position.y)?i:best,0);}
     if(kind==="plate" && !detail) kind="stack";
@@ -131,7 +133,7 @@ export function chestRenderer(host) {
     if(locked) kind="machine";
     return {kind,index,stationId:"chest-press"};
   }
-  function screenPoint(kind,index) {
+  function screenPoint(kind,index,visible=()=>true) {
     const rect=canvas.getBoundingClientRect();
     let result=null;
     model.traverseVisible(mesh=>{
@@ -140,7 +142,7 @@ export function chestRenderer(host) {
       const x=rect.left+(p.x+1)*rect.width/2, y=rect.top+(1-p.y)*rect.height/2;
       if(x<rect.left || x>=rect.right || y<rect.top || y>=rect.bottom) return;
       const picked=hit(x,y);
-      if(picked?.kind===kind && (typeof index!=="number" || picked.index===index)) result={x,y};
+      if(picked?.kind===kind && (typeof index!=="number" || picked.index===index) && visible(x,y)) result={x,y};
     });
     return result;
   }

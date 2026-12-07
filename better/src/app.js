@@ -13,7 +13,7 @@ import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
 import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js";
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
-import { CHEST_STACK_IDS, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
+import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
 import {
   completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock
 } from "./format.js";
@@ -735,6 +735,20 @@ function arrangeGym(surface) {
       fromStationId:surface === "floor" ? lastWorkoutStation : null,
       ...(showPose ? workoutPose : {}), view: inPhone ? "lobby" : closeUp ? "station" : "floor",
       inspect: true, highlight: !inPhone && Boolean(place.stationId)};
+    if(isBetterEdition() && options.view==="floor" && place.roomId===GYM_STATIONS.find(s=>s.id==="chest-press").room) {
+      const session=saved.state.draft;
+      const exercise=session?.snapshot.exercises.find(isChestPress);
+      const profile=exercise ? chestStackProfile(session,exercise) : snapshotChestStack({},saved.state.settings.chestStackId);
+      const results=session?.actual.exercises.find(item=>item.exerciseId===exercise?.id)?.sets ?? [];
+      const slot=exercise?.sets.find(set=>!results.some(actual=>actual.plannedSetId===set.id));
+      const unit=saved.state.settings.loadUnit ?? "kg";
+      const entry=slot && chestSetState(session,exercise,slot,unit);
+      const loadUnit=entry?.unit ?? unit;
+      const weights=chestStackWeights(profile,loadUnit,chestWeightValue(entry?.weight));
+      options.floorPress={unit:loadUnit,weights,pairedWeights:profile[loadUnit==="kg"?"lb":"kg"],
+        plateIndex:entry?.pinRow ?? (profile.id==="custom-step" ? weights.indexOf(chestWeightValue(entry?.weight)) : null),
+        hasAddOn:!!profile.addOn,addOnActive:!!entry?.addOn};
+    }
     if (options.equipmentSetup?.supportsSecondStack && focusedTower?.exerciseId === options.exerciseId &&
         focusedTower.profileId === options.equipmentSetup.profileId) {
       options.equipmentSetup = {...options.equipmentSetup,focusStack:focusedTower.stack};
