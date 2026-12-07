@@ -1,4 +1,4 @@
-const RELEASE = "7cecdbbf2afb6d18";
+const RELEASE = "5b2dc9e13abba732";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;

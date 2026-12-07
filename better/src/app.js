@@ -930,8 +930,12 @@ try {
       saved = await readState(db);
     }
   }
-  if (!watchMode && location.hash === "#gym") view = "lobby";
-  else if (saved.state.draft) view = "workout";
+  const mobilePhone = isBetterEdition() && !watchMode &&
+    matchMedia("(max-width:740px), (pointer:coarse) and (max-height:600px)").matches;
+  if (!mobilePhone) {
+    if (!watchMode && location.hash === "#gym") view = "lobby";
+    else if (saved.state.draft) view = "workout";
+  }
   window.addEventListener("hashchange", () => {
     if (watchMode) return;
     if (location.hash === "#gym") enterGymGuide();
