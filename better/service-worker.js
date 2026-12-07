@@ -1,0 +1,105 @@
+const RELEASE = "7cecdbbf2afb6d18";
+const PREFIX = `tracker:${self.registration.scope}:`;
+const CACHE = `${PREFIX}${RELEASE}`;
+const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
+const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
+const APP_SHELL = [
+  "./", "./index.html", "./styles.css", "./gym-scene.css", "./station.css", "./manifest.webmanifest",
+  "./icons/workout-180.png", "./icons/workout-192.png", "./icons/workout-512.png",
+  "./icons/splash-750x1334.png", "./icons/splash-1125x2436.png", "./icons/splash-1170x2532.png",
+  "./icons/splash-1179x2556.png", "./icons/splash-1290x2796.png", "./icons/splash-1320x2868.png",
+  "./src/app.js", "./src/db.js", "./src/dom.js", "./src/model.js",
+  "./src/gym-scene.js", "./src/gym-equipment.js", "./src/gym-layout.js", "./src/gym-guide.js",
+  "./src/chest-press.js", "./src/chest-station.js",
+  "./src/gym-motion.js",
+  "./src/equipment-profiles.js", "./src/equipment-selection.js", "./src/equipment-control.js", "./src/gym-replay.js",
+  "./src/live-effort.js", "./src/live-station.js",
+  "./src/logger.js", "./src/format.js", "./src/timer.js", "./src/progress.js", "./src/records.js", "./src/history.js", "./src/info.js",
+  "./src/i18n.js", "./src/terms.js", "./src/exercise-zh.js", "./src/programs.js", "./src/workouts.js", "./src/workout-ui.js"
+];
+
+async function olderCaches() {
+  const keys = await caches.keys();
+  return keys.filter(key => key.startsWith(PREFIX) && key !== CACHE);
+}
+
+async function usesNewUpdateFlow(key) {
+  return Boolean(await (await caches.open(key)).match(UPDATE_FLOW));
+}
+
+async function preservePreviousShell(cache) {
+  const marker = await cache.match(UPDATE_FLOW);
+  return marker && await marker.text() === "upgrade";
+}
+
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(APP_SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: "reload" })));
+    const previous = await Promise.all((await olderCaches()).map(usesNewUpdateFlow));
+    const upgrade = Boolean(self.registration.active) && !previous.some(Boolean);
+    await cache.put(UPDATE_FLOW, new Response(upgrade ? "upgrade" : "ready"));
+    // Older pages can keep editing. Their next navigation receives the new shell.
+    if (upgrade) await self.skipWaiting();
+  })());
+});
+
+self.addEventListener("message", event => {
+  if (event.data?.type === "ACTIVATE_UPDATE") event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    if (!await preservePreviousShell(cache)) {
+      await Promise.all((await olderCaches()).map(key => caches.delete(key)));
+    }
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("fetch", event => {
+  const { request } = event;
+  if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
+  const url = new URL(request.url);
+  if (url.pathname === BETTER_PATH.slice(0, -1)) {
+    if (request.mode === "navigate") {
+      url.pathname = BETTER_PATH;
+      event.respondWith(Response.redirect(url.href, 308));
+    }
+    return;
+  }
+  // The nested app installs its own shell. First visits still go through the parent worker.
+  if (url.pathname.startsWith(BETTER_PATH)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const asset = request.mode === "navigate" ? new URL("./index.html", self.registration.scope).href : request.url;
+    const response = await cache.match(new Request(asset), { ignoreSearch: true });
+    if (response) return response;
+    if (await preservePreviousShell(cache)) {
+      // Requests from tabs opened before the upgrade may still use retired paths.
+      for (const key of (await olderCaches()).reverse()) {
+        const previous = await (await caches.open(key)).match(request, { ignoreSearch: true });
+        if (previous) return previous;
+      }
+    }
+    // A browser can evict part of the shell. Repair only a known file from
+    // this release so a running workout cannot acquire incompatible modules.
+    const path = new URL(asset);
+    path.search = "";
+    if (APP_SHELL.some(entry => new URL(entry, self.registration.scope).href === path.href)) {
+      try {
+        const worker = await fetch(new URL("./service-worker.js", self.registration.scope), {cache: "no-store"});
+        if (worker.ok && (await worker.text()).startsWith(`const RELEASE = "${RELEASE}";`)) {
+          const restored = await fetch(path.href, {cache: "no-store"});
+          if (restored.ok) {
+            await cache.put(path.href, restored.clone());
+            return restored;
+          }
+        }
+      } catch { /* The device may be offline. */ }
+      return new Response("Tracker needs to reconnect to restore this file.", {status: 503});
+    }
+    return new Response("", { status: 404 });
+  })());
+});
