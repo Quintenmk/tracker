@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { isBetterEdition, t } from "./i18n.js";
-import { chestStackName, term } from "./terms.js";
+import { chestStackDescription, chestStackName, term } from "./terms.js";
+import { stationPreviousSets, stationReferenceControls } from "./station-references.js";
 import { adjustTimer, clockText, primeTimerAudio, remainingSeconds, skipTimer, watchTimer } from "./timer.js";
 import { gymScene } from "./gym-scene.js";
 import {
@@ -114,8 +115,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const markers = h("div", {className: "station-markers"});
   const deck = h("div", {className: "station-deck"});
   const console = h("div", {className: "station-console"});
-  const tools = h("details", {className: "station-options"}, h("summary", {}, t("Set options", "本组选项")));
-  const options = h("div", {className: "station-option-menu"});
+  const tools = h("div", {className:"station-tools"});
+  const options = h("div", {className: "station-option-menu"}, stationReferenceControls("chest-press", actions));
   if (active || confirming) options.append(command("discard-set", t("Discard this attempt", "放弃本次尝试"), () => update(discardChestSet)));
   else options.append(command("edit-sets", t("Edit sets", "编辑各组"), actions.editSets));
   if (ready && actions.alternateEquipment) options.append(command("alternate-equipment",
@@ -123,8 +124,12 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   if (actions.copyExercise && session.snapshot.workout && results.length) options.append(
     command("copy-exercise", t("Copy exercise for Claude", "复制这项训练给 Claude"), () => actions.copyExercise(exercise.id)));
   if (actions.wrapUp && nextIndex >= 0) options.append(command("wrap-up", t("Finish exercise here", "在此结束动作"), actions.wrapUp));
-  options.append(command("stop-workout", t("Stop workout", "停止训练"), actions.finish));
   tools.append(options);
+  const previous = stationPreviousSets("chest-press", actions.previousExercise);
+  if (previous) tools.append(previous);
+  const sessionControls = h("div", {className:"workout-session-actions"},
+    actions.pause && command("pause-workout", t("Pause workout", "暂停训练"), actions.pause),
+    command("stop-workout", t("Stop workout", "停止训练"), actions.finish));
   const timer = session.timer;
   const showRest = timer?.kind === "rest" && (timer.key === set.id || (ready && remainingSeconds(timer) > 0));
   const nextCue = showRest && phase === "rest" && nextIndex >= 0
@@ -136,7 +141,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   }) : null;
   if (!rest) watchTimer(timer, () => {});
   if (rest) deck.append(rest);
-  deck.append(console, tools);
+  deck.append(console, tools, sessionControls);
   station.append(hud, h("div", {className:"station-interface"}, markers, deck));
 
   const primary = (id, label, fn) => command(id, label, fn, "station-primary");
@@ -225,6 +230,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     setup.disabled = !canChooseChestStack(session, exercise);
     const setupLabel = field(t("Machine setup", "器械设置"), setup);
     const fixedSetup = h("p", {className: "station-fitted-profile"}, chestStackName(profile.id));
+    const description = h("p", {id:"chest-stack-description", className:"station-stack-description"});
+    setup.setAttribute("aria-describedby", description.id);
     const hint = h("p", {className: "station-pin-hint"},
       t("Tap a plate to move the pin. Swipe to reach more plates.", "点按配重片移动插销，上下滑动查看更多重量。"));
     const addonLabel = h("span");
@@ -232,7 +239,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const fine = h("label", {className:"station-addon"}, addon, addonLabel);
     const selector = h("section", {className: "station-weight-editor", hidden: true},
       h("div", {className: "station-sheet-heading"}, h("h2", {}, t("Select weight", "选择重量")), close),
-      setupLabel, fixedSetup, hint, fine,
+      setupLabel, fixedSetup, description, hint, fine,
       h("div", {className: "station-load-control"}, field(t("Exact weight", "准确重量"), exact), field(t("Unit", "单位"), units)), list);
 
     function showStack(visible) {
@@ -243,6 +250,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       selector.hidden = !visible;
       overview.hidden = visible;
       tools.hidden = visible;
+      sessionControls.hidden = visible;
       if (rest) rest.hidden = visible;
       markers.hidden = visible;
       list.open = visible && profile.id !== "manual" && scene.classList.contains("gym-no-canvas");
@@ -263,6 +271,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       setupLabel.hidden = !canChooseChestStack(session, exercise);
       fixedSetup.hidden = !setupLabel.hidden;
       fixedSetup.textContent = chestStackName(profile.id);
+      description.textContent = chestStackDescription(profile.id);
       list.hidden = hint.hidden = profile.id === "manual";
       selectedWeight.textContent = plateLabel();
       fillList();

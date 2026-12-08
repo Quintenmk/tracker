@@ -4,6 +4,7 @@ import { term } from "./terms.js";
 import { exerciseCatalog } from "./programs.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import { renderEquipmentControl } from "./equipment-control.js";
+import { stationReferenceControls } from "./station-references.js";
 
 const label = item => t(item.name, item.zh);
 const nameOf = item => item.id.startsWith("custom-") ? item.name : term(item.name);
@@ -52,6 +53,7 @@ export function renderGymGuide(state, location, navigate, preview, adjust) {
       h("button", {type: "button", "data-room-overview": "", onClick: () => navigate({roomId: room.id, stationId: null})},
         t("View whole area", "查看整个区域")),
       exercises.length > 1 && picker,
+      exercises.length > 0 && stationReferenceControls(picker.value,{}),
       exercises.length > 0 && h("button", {type:"button", "data-preview-motion":"",
         onClick:() => preview(picker.value, true)}, t("Preview movement", "预览动作示范")),
       exercises.length > 0 && renderEquipmentControl({stationId:station.id, exerciseId:picker.value,

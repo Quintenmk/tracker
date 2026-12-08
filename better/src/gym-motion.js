@@ -34,7 +34,7 @@ profile("lateral-raise db-curl hammer-curl shrug walking-lunge reverse-lunge db-
 profile("goblet-squat single-leg-rdl overhead-triceps", "rack-single", [0,.85,.05], "Frame one bell.", "Lift one bell from its cradle.", "Return the bell.");
 profile("incline-press chest-row", "incline-pair", [0,.8,0], "Frame the inclined bench and two dumbbells.", "Bring the pair into position.", "Lower the pair.");
 profile("shoulder-press arnold-press", "upright-pair", [0,.86,0], "Frame the upright backrest.", "Raise the pair beside the seat.", "Lower the pair.");
-profile("db-bench", "flat-pair", [0,.68,0], "Frame a flat bench.", "Raise the dumbbells beside the bench.", "Lower the pair.");
+profile("db-bench db-fly", "flat-pair", [0,.68,0], "Frame a flat bench.", "Raise the dumbbells beside the bench.", "Lower the pair.");
 profile("split-squat", "bench-lunge", [0,.6,.4], "Frame the bench edge and dumbbells.", "Raise the pair beside the bench.", "Lower the pair.");
 profile("row concentration-curl", "bench-single", [0,.70,.2], "Frame one dumbbell beside the bench.", "Raise that bell beside the pad.", "Lower it.");
 profile("incline-push-up decline-push-up sit-to-stand", "bench-contact", [0,.5,.18], "Frame the bench contact surface.", "Light the edge of the pad.", "Clear the pad cue.");

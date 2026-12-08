@@ -139,6 +139,7 @@ const gymExercises = [
   ["push-up", "Push-up", "Floor", null, "Keep your body straight as you lower your chest toward the floor and push back up.", "Push"],
   ["dip", "Parallel bar dip", "Parallel bars", null, "Bend your elbows to lower yourself between the bars, then press back up.", "Push"],
   ["db-bench", "Dumbbell bench press", "Dumbbells", FREE_WEIGHT, "Lie on a flat bench, lower the dumbbells beside your chest and press them back up.", "Push"],
+  ["db-fly", "Dumbbell chest fly", "Dumbbells", FREE_WEIGHT, "Lie on a flat bench. Keep a slight bend in your elbows as you open your arms, then bring the dumbbells together above your chest.", "Push"],
   ["pec-cable", "Cable fly", "Cable machine", CABLE_WEIGHT, "Bring the handles together in front of your chest with a slight bend in your elbows.", "Push"],
   ["standing-press", "Standing overhead press", "Barbell", TOTAL_WEIGHT, "Stand tall, press the bar from your shoulders to overhead and return to the start.", "Push"],
   ["machine-shoulder", "Machine shoulder press", "Shoulder press machine", MACHINE_WEIGHT, "Press the handles upward from shoulder height and lower them slowly.", "Push"],

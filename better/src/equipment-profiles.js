@@ -116,7 +116,7 @@ const stations = {
   "pec-deck": ultra("G7-S22",300,200,d3),
   "chest-press": [
     stack("reference", "Matrix · 006620-D", aura10, 200, noTrim,
-      ["Use when the decal matches the pictured stack.", "仅在器械配重刻度与参考贴纸一致时使用。"], aura10Source),
+      ["Match the 20-hole decal: 140 lb / 64 kg, 160 lb / 73 kg and 200 lb / 91 kg on the bottom row.", "请核对 20 孔贴纸：140 磅对应 64 公斤，160 磅对应 73 公斤，最下方是 200 磅 / 91 公斤。"], aura10Source),
     ...versa("VS-S13","versa-standard","versa-heavy"), ...ultra("G7-S13",240,160)],
   "incline-press-machine": [...versa("VS-S131","vs-s131-standard","vs-s131-heavy"),
     plates("MG-PL14", kgLb(5.4,12), "https://images.jhtassets.com/c63a9559e36f7254af87a5ab2fd523232303a483/original/named/MagnumInclineBenchPress%2B54513%2Beng%2Bus%2BProductSellSheet.pdf", {maxTraining: kgLb(245,540)})],

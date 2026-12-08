@@ -46,6 +46,7 @@ const terms = new Map(Object.entries({
   "Push-up": "俯卧撑",
   "Parallel bar dip": "双杠臂屈伸",
   "Dumbbell bench press": "平板哑铃卧推",
+  "Dumbbell chest fly": "平板哑铃飞鸟",
   "Cable fly": "绳索夹胸",
   "Standing overhead press": "站姿杠铃推举",
   "Machine shoulder press": "器械推肩",
@@ -331,13 +332,25 @@ export function term(value, language = activeLanguage()) {
 }
 
 const chestStackNames = {
-  reference: ["Pictured stack · 200 lb / 91 kg", "参考配重 · 200 磅 / 91 公斤"],
-  "versa-standard": ["Matrix Versa VS-S13 · Standard", "Matrix Versa VS-S13 · 标准配重"],
-  "versa-heavy": ["Matrix Versa VS-S13 · Heavy", "Matrix Versa VS-S13 · 加重配重"],
+  reference: ["Matrix 006620-D · 200 lb / 91 kg", "Matrix 006620-D · 200 磅 / 91 公斤"],
+  "versa-standard": ["Matrix Versa VS-S13 · Standard D1 · 160 lb / 72 kg", "Matrix Versa VS-S13 · 标准 D1 · 160 磅 / 72 公斤"],
+  "versa-heavy": ["Matrix Versa VS-S13 · Heavy D2 · 230 lb / 104 kg", "Matrix Versa VS-S13 · 加重 D2 · 230 磅 / 104 公斤"],
   manual: ["Manual entry", "手动输入"],
   "custom-step": ["Workout weight step", "训练计划重量增量"]
 };
 
 export function chestStackName(id, language = activeLanguage()) {
   return chestStackNames[id]?.[isChinese(language) ? 1 : 0] ?? "";
+}
+
+const chestStackDescriptions = {
+  reference: ["Match the 20-hole decal. Look for 140 lb / 64 kg, 160 lb / 73 kg and a last row of 200 lb / 91 kg.", "请核对 20 孔配重贴纸。140 磅对应 64 公斤，160 磅对应 73 公斤，最后一档是 200 磅 / 91 公斤。"],
+  "versa-standard": ["Match the D1 decal with 16 holes. It goes from 10 lb / 4.5 kg to 160 lb / 72 kg in 10 lb steps.", "请核对有 16 个销孔的 D1 贴纸。从 10 磅 / 4.5 公斤到 160 磅 / 72 公斤，每档增加 10 磅。"],
+  "versa-heavy": ["Match the D2 decal with 17 holes. The row after 50 lb / 23 kg is 65 lb / 29 kg. The last row is 230 lb / 104 kg.", "请核对有 17 个销孔的 D2 贴纸。50 磅 / 23 公斤的下一档为 65 磅 / 29 公斤，最后一档为 230 磅 / 104 公斤。"],
+  manual: ["Enter the marking and unit from your machine when its decal differs.", "现场器械的贴纸不同时，请输入实际标注的数值和单位。"],
+  "custom-step": ["These choices follow the weight increment in your workout plan. Check each value against the machine.", "这些选项使用训练计划中的重量增量。请逐项核对器械上的实际刻度。"]
+};
+
+export function chestStackDescription(id, language = activeLanguage()) {
+  return chestStackDescriptions[id]?.[isChinese(language) ? 1 : 0] ?? "";
 }

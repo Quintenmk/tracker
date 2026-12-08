@@ -8,6 +8,7 @@ import { changeLiveEffort, liveExerciseId, liveKind, liveKeys, liveNumber, liveS
 import { stationForExercise } from "./gym-layout.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { equipmentMeasurement, equipmentSceneSetup } from "./equipment-selection.js";
+import { stationPreviousSets, stationReferenceControls } from "./station-references.js";
 
 const fieldLabels = {
   speedKmh:["Speed (km/h)", "速度（公里/小时）"], inclinePct:["Incline (%)","坡度（%）"],
@@ -75,9 +76,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
   }
   panel.append(h("details", {className:"live-plan"}, h("summary", {}, t("Set details", "本组计划")),
     h("p", {}, targetText({...plan,setCount:1})),
-    plan.instruction && h("p", {}, term(translatedInstruction(plan.instruction, plan.catalogId ?? plan.id, plan.name))),
-    session.snapshot.workout && actions.copyExercise && button("copy", t("Copy exercise for Claude", "复制这项训练给 Claude"),
-      () => actions.copyExercise(plan.id))));
+    plan.instruction && h("p", {}, term(translatedInstruction(plan.instruction, plan.catalogId ?? plan.id, plan.name)))));
   const raw = pending?.fields ?? {};
   const unit = pending?.unit ?? actions.preferredLoadUnit ?? "kg";
   const change = (event, options, refresh = true) => {
@@ -168,6 +167,8 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     if (equipment) panel.append(equipment);
     if (keys.includes("load") && !setup?.supportsSecondStack && setup?.value == null) {
       panel.append(h("div",{className:"field-grid"},field("load"),unitField()));
+      if (plan.target?.basis === "per hand") panel.append(h("small", {className:"muted"},
+        t("Enter the weight of one dumbbell.", "请输入单只哑铃的重量。")));
       if (kind === "calf" && !setup) {
         const basis = pending && "loadBasis" in pending ? pending.loadBasis : plan.target?.basis;
         panel.append(selectField(t("Weight refers to","重量指的是"),"loadBasis",[
@@ -246,8 +247,14 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     panel.append(button("next", next < 0 ? t("Workout overview","训练概览") : kind === "treadmill" ? t("Next interval","下一组间歇跑") : t("Next set","下一组"),
       () => navigation.next(next),true));
   }
-  if (phase === "ready" || phase === "saved") panel.append(button("manual",t("Edit sets","编辑各组"),navigation.manual));
-  if (pending) panel.append(h("details",{},h("summary",{},t("Discard attempt","丢弃本次尝试")),
-    button("discard",t("Discard unsaved effort","丢弃未保存的训练记录"),() => change("discard"))));
+  const options = h("div", {className:"station-option-menu"},
+    stationReferenceControls(context[1], actions),
+    (phase === "ready" || phase === "saved") && !plan.plannedName && button("manual",t("Edit sets","编辑各组"),navigation.manual),
+    session.snapshot.workout && actions.copyExercise && button("copy", t("Copy exercise for Claude", "复制这项训练给 Claude"),
+      () => actions.copyExercise(plan.id)),
+    pending && button("discard",t("Discard unsaved effort","丢弃未保存的训练记录"),() => change("discard")));
+  if (options.childElementCount) panel.append(options);
+  const previous = stationPreviousSets(context[1], actions.previousExercise);
+  if (previous) panel.append(previous);
   return panel;
 }

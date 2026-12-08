@@ -913,6 +913,7 @@ export function finishSession(state, now = new Date()) {
     delete session.ui.endedExercises;
     delete session.ui.chestPress;
     delete session.ui.liveEffort;
+    delete session.ui.setVariations;
     if (!Object.keys(session.ui).length) delete session.ui;
   }
   session.status = "finished";

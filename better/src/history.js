@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { correctPairedEquipment, liveExerciseId, liveKind, liveResultDiffers, reconcileEditedEquipment } from "./live-effort.js";
+import { variationPlan } from "./exercise-swaps.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { stationForExercise } from "./gym-layout.js";
 import {
@@ -286,7 +287,7 @@ function setEditor(session, plan, row) {
     if (load && (load.changed() || variantChanged)) {
       const variant = session.snapshot.variables.find(value => value.id === pick.variableId);
       const priorBasis = variantChanged ? null : before.load?.basis;
-      updated.load = load.value(priorBasis ?? variant?.basis ?? plan.target?.basis);
+      updated.load = load.value(priorBasis ?? variant?.basis ?? variationPlan(plan,variantChanged ? null : before.actualCatalogId).target?.basis);
       delete updated.chestPin;
     }
     for (const side of sides) {

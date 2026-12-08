@@ -42,4 +42,3 @@ tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }
 .chest-decals span {text-align:right;padding-right:19%;}
 .chest-decals span:first-child {color:#ced3ce;}
 .chest-decals small {display:inline-block;width:1.55em;text-align:left;font-size:.73em;font-weight:500;}
-.chest-decals .selected span {color:#ffdc89;}

@@ -785,17 +785,19 @@ function draw(canvas, options, pose, location) {
       g.pick(null);
     }
   }
-  const shade = g.ctx.createRadialGradient(g.width*.50,g.height*.45,g.height*.3,
-    g.width*.50,g.height*.45,Math.max(g.width*.72,g.height*.85));
-  shade.addColorStop(0,"rgba(7,18,18,0)");
-  shade.addColorStop(1,"rgba(7,18,18,.39)");
-  g.ctx.fillStyle = shade;
-  g.ctx.fillRect(0,0,g.width,g.height);
-  const sun = g.ctx.createRadialGradient(g.width*.16,-g.height*.04,0,g.width*.16,-g.height*.04,g.height*1.1);
-  sun.addColorStop(0,"rgba(255,221,158,.20)");
-  sun.addColorStop(1,"rgba(255,221,158,0)");
-  g.ctx.fillStyle = sun;
-  g.ctx.fillRect(0,0,g.width,g.height);
+  if (!matchMedia("(max-width:740px), (pointer:coarse) and (max-height:600px)").matches) {
+    const shade = g.ctx.createRadialGradient(g.width*.50,g.height*.45,g.height*.3,
+      g.width*.50,g.height*.45,Math.max(g.width*.72,g.height*.85));
+    shade.addColorStop(0,"rgba(7,18,18,0)");
+    shade.addColorStop(1,"rgba(7,18,18,.39)");
+    g.ctx.fillStyle = shade;
+    g.ctx.fillRect(0,0,g.width,g.height);
+    const sun = g.ctx.createRadialGradient(g.width*.16,-g.height*.04,0,g.width*.16,-g.height*.04,g.height*1.1);
+    sun.addColorStop(0,"rgba(255,221,158,.20)");
+    sun.addColorStop(1,"rgba(255,221,158,0)");
+    g.ctx.fillStyle = sun;
+    g.ctx.fillRect(0,0,g.width,g.height);
+  }
   materialGrain(g.ctx,g.width,g.height);
   return g;
 }

@@ -1,4 +1,5 @@
 import { unfinishedChestSet } from "./chest-press.js";
+import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { blockFields, blockResultDiffers, completeMeasuredResult, isMeasuredBlock } from "./format.js";
 import { stationForExercise } from "./gym-layout.js";
 import { equipmentMeasurement, validEquipmentSelection } from "./equipment-selection.js";
@@ -53,7 +54,7 @@ function findSlot(session, exerciseId, setId) {
   const set = plan?.sets.find(s => s.id === setId);
   const entry = session.actual.exercises.find(a => a.exerciseId === exerciseId);
   if (session.status !== "draft" || !liveKind(plan) || !set || !entry || entry.sets.some(s => s.plannedSetId === setId)) return null;
-  return {plan, set, entry};
+  return {plan:effectiveExercise(session,plan,setId), set, entry};
 }
 
 const isBool = x => typeof x === "boolean";
@@ -136,6 +137,7 @@ export function correctPairedEquipment(plan, result, selection) {
 // Keep the model the user observed. An edited measurement can no longer certify
 // the original pin, plate combination or cardio setting.
 export function reconcileEditedEquipment(before, record) {
+  if (record.exercise !== before?.exercise) delete record.actualCatalogId;
   const selection = before?.equipmentSelection;
   if (!selection) return;
   if (record.exercise !== before.exercise || record.equipment !== before.equipment ||
@@ -157,6 +159,7 @@ export function reconcileEditedEquipment(before, record) {
 }
 
 export function validRecordedEquipment(plan, record) {
+  plan = variationPlan(plan,record.actualCatalogId);
   const selection = record.equipmentSelection;
   if (selection === undefined) return record.equipmentModel === undefined && record.equipmentStackCount === undefined;
   if (typeof record.equipmentModel !== "string" || !record.equipmentModel.trim() ||
@@ -247,6 +250,7 @@ function confirmedResult(plan, set, effort) {
   const result = {ordinal:set.ordinal, plannedSetId:set.id, exercise:plan.name, equipment:plan.equipment,
     method:"entered", status:"completed", timing:{source:"device-timer",
       startAt:new Date(effort.startedAt).toISOString(), endAt:new Date(effort.finishedAt).toISOString()}};
+  if (plan.plannedName) result.actualCatalogId = plan.catalogId;
   const setup = effort.equipmentSelection && equipmentMeasurement(...selectionContext(plan,effort),effort.equipmentSelection);
   if (setup) {
     result.equipmentSelection = structuredClone(effort.equipmentSelection);
@@ -289,13 +293,14 @@ function confirmedResult(plan, set, effort) {
   if (effort.venue?.trim()) result.venue = effort.venue.trim();
   if (effort.interrupted) result.stoppedEarly = true;
   if (fields.reason?.trim()) result.reason = fields.reason.trim();
-  if (liveResultDiffers(plan,result)) result.status = "modified";
+  if (plan.plannedName || liveResultDiffers(plan,result)) result.status = "modified";
   return result;
 }
 
 export function priorEquipmentChoice(plan,entry,effort) {
   if (effort) return effort.equipmentSelection ?? null;
-  const previous = entry.sets.at(-1)?.equipmentSelection;
+  const last = entry.sets.at(-1);
+  const previous = last?.exercise === plan.name && last.equipmentSelection;
   if (!previous) return null;
   const selection = {profileId:previous.profileId,unit:previous.unit};
   return validEquipmentSelection(...selectionContext(plan,effort),selection) ? selection : null;

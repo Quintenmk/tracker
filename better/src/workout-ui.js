@@ -1,7 +1,8 @@
 import { h } from "./dom.js";
 import { translatedInstruction } from "./exercise-zh.js";
-import { t } from "./i18n.js";
+import { isBetterEdition, t } from "./i18n.js";
 import { createCustomExercise, exerciseCatalog } from "./programs.js";
+import { hasMuscleProfile, showSimilarWorkouts } from "./similar-workouts.js";
 import { createWorkout, createWorkoutItem, removeWorkout, updateWorkout, workoutLoadOptions } from "./workouts.js";
 import { term } from "./terms.js";
 
@@ -60,14 +61,22 @@ function itemSummary(item, entry) {
   return t(`${item.sets} sets${reps}`, `${item.sets} 组${reps}`);
 }
 
-function latestKg(state, catalogId) {
+export function latestKg(state, entry) {
   for (const session of [...state.sessions].reverse()) {
-    const plan = session.snapshot.exercises.find(exercise => (exercise.catalogId ?? exercise.variableId ?? exercise.id) === catalogId);
-    const log = plan && session.actual.exercises.find(entry => entry.exerciseId === plan.id);
-    for (const set of [...(log?.sets ?? [])].reverse()) {
-      const loads = [set.load, set.sides?.left?.load, set.sides?.right?.load];
-      const values = [...new Set(loads.filter(load => load?.unit === "kg" && load.value != null).map(load => load.value))];
-      if (values.length) return values.length === 1 ? values[0] : null;
+    for (const log of [...session.actual.exercises].reverse()) {
+      const plan = session.snapshot.exercises.find(exercise => exercise.id === log.exerciseId);
+      if (!plan) continue;
+      const plannedId = plan.catalogId ?? plan.variableId ?? plan.id;
+      for (const set of [...log.sets].reverse()) {
+        const matches = set.actualCatalogId ? set.actualCatalogId === entry.id
+          : plannedId === entry.id ? !set.exercise || set.exercise === plan.name
+          : hasMuscleProfile(entry.id) && set.exercise === entry.name && set.equipment === entry.equipment;
+        if (!matches || set.status === "skipped") continue;
+        const loads = [set.load, set.sides?.left?.load, set.sides?.right?.load];
+        const values = [...new Set(loads.filter(load => load?.unit === "kg" && load.value != null &&
+          (!entry.load?.[1] || !load.basis || load.basis === entry.load[1])).map(load => load.value))];
+        if (values.length) return values.length === 1 ? values[0] : null;
+      }
     }
   }
   return null;
@@ -87,7 +96,7 @@ function itemEditor(state, entry, item, index, refresh) {
   const summary = h("span", { className: "muted" }, itemSummary(item, entry));
   const weights = h("p", { className: "muted", role: "status" });
   const updateWeights = () => {
-    const options = workoutLoadOptions(latestKg(state, entry.id), item.loadStepKg);
+    const options = workoutLoadOptions(latestKg(state, entry), item.loadStepKg);
     weights.textContent = options?.length
       ? t(`Nearby weights (kg) · ${options.join(", ")}`, `附近可用重量（公斤） · ${options.join("、")}`)
       : t("Log a weight and enter a step to see nearby loads. For example, 10 kg with a 2 kg step gives 2, 4, 6, 8 and 10 kg, and continues upward.",
@@ -121,6 +130,15 @@ function itemEditor(state, entry, item, index, refresh) {
       h("div", { onInput: updateWeights }, numeric(item, "loadStepKg", t("Step (kg)", "每档增量（公斤）"), { min: ".01", max: 1000, step: "any" })),
       weights) : null,
     h("div", { className: "buttons" },
+      isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar workouts", "相似动作"), () => showSimilarWorkouts(entry.id, {
+        actionLabel: t("Replace in this plan", "替换计划中的动作"),
+        onChoose: id => {
+          item.catalogId = id;
+          if (entry.id === "chest-press" || id === "chest-press") item.loadStepKg = null;
+          openedItem = item.id;
+          refresh();
+        }
+      })),
       button(t("Remove exercise", "移除动作"), () => { draft.items.splice(index, 1); refresh(); }, "danger"))),
     draft.items.length > 1 && h("div", {className:"exercise-order", role:"group",
       "aria-label":t(`Reorder ${catalogueName(entry)}, ${index + 1} of ${draft.items.length}`, `调整${catalogueName(entry)}顺序，第${index + 1}项，共${draft.items.length}项`)},
@@ -160,7 +178,11 @@ function cataloguePicker(catalogue, { save, refresh }) {
       return words.every(word => description.includes(word) || compact.includes(word));
     });
     results.replaceChildren(...matches.map(entry => h("li", {},
-      h("div", {}, h("strong", {}, catalogueName(entry)), h("small", { className: "muted" }, term(entry.equipment))),
+      h("div", {}, h("strong", {}, catalogueName(entry)), h("small", { className: "muted" }, term(entry.equipment)),
+        isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar workouts", "相似动作"), () => showSimilarWorkouts(entry.id, {
+          actionLabel: t("Add to workout", "添加到训练计划"),
+          onChoose: id => addExercise(catalogue.find(candidate => candidate.id === id), refresh)
+        }), "catalog-compare")),
       h("button", { type: "button", "aria-label": t(`Add ${entry.name}`, `添加${catalogueName(entry)}`),
         onClick: () => addExercise(entry, refresh) }, t("Add", "添加")))));
     results.hidden = matches.length === 0;

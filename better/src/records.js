@@ -3,6 +3,7 @@ import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./prog
 import { validateStoredWorkout } from "./workouts.js";
 import { CHEST_STACK_IDS, isChestPress, snapshotChestStack, validChestDrafts, validChestPin, validChestStack } from "./chest-press.js";
 import { validLiveEffort, validRecordedEquipment } from "./live-effort.js";
+import { validDraftVariations, validVariation, variationPlan } from "./exercise-swaps.js";
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
@@ -158,6 +159,8 @@ function actualExercises(entries, exercises) {
     records(entry.sets, liftEntry, "set values or units");
     requireRecord(unique(entry.sets.map(set => set.ordinal)), "set positions");
     for (const set of entry.sets) {
+      if (set.actualCatalogId !== undefined) requireRecord(validVariation(plan,set.actualCatalogId) &&
+        set.exercise === variationPlan(plan,set.actualCatalogId).name, "recorded exercise variation");
       requireRecord(validRecordedEquipment(plan,set), "recorded equipment setup");
       if (set.chestPin !== undefined) {
         const profile = entry.chestStack ?? plan.chestStack ?? snapshotChestStack(plan);
@@ -335,6 +338,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
   actualMeasurements(session.actual, session.snapshot);
   requireRecord(validChestDrafts(session), "chest press station draft");
   requireRecord(validLiveEffort(session), "live station draft");
+  requireRecord(validDraftVariations(session), "exercise variation choice");
   records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
     && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
     && entry.changes.every(change => object(change) && text(change.path)), "historical edit audit");

@@ -28,6 +28,7 @@ const instructions = [
   ["push-up", "Push-up", "保持身体成一直线，屈肘将胸部降向地面，再撑起身体。"],
   ["dip", "Parallel bar dip", "双手撑住双杠，屈肘让身体在双杠之间下降，再撑起身体。"],
   ["db-bench", "Dumbbell bench press", "平躺在训练凳上，将哑铃下放到胸部两侧，再向上推起。"],
+  ["db-fly", "Dumbbell chest fly", "平躺在训练凳上，肘部保持微弯，向两侧打开双臂，再将哑铃在胸前上方合拢。"],
   ["pec-cable", "Cable fly", "肘部保持微弯，将两侧把手拉到胸前合拢。"],
   ["standing-press", "Standing overhead press", "站直，将杠铃从肩部推过头顶，再下放到起始位置。"],
   ["machine-shoulder", "Machine shoulder press", "从肩部高度向上推起把手，再缓慢下放。"],

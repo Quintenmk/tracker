@@ -15,7 +15,7 @@ const roomDefinitions = [
   ]],
   ["free-weights", "Free weights", "自由重量区", [
     ["dumbbells", "Dumbbell rack", "哑铃区", "lateral-raise goblet-squat overhead-triceps db-curl hammer-curl shrug walking-lunge reverse-lunge single-leg-rdl db-calf"],
-    ["adjustable-bench", "Adjustable bench", "可调式训练凳", "incline-press shoulder-press row split-squat db-bench chest-row incline-push-up decline-push-up arnold-press concentration-curl sit-to-stand"],
+    ["adjustable-bench", "Adjustable bench", "可调式训练凳", "incline-press shoulder-press row split-squat db-bench db-fly chest-row incline-push-up decline-push-up arnold-press concentration-curl sit-to-stand"],
     ["barbell-bench", "Barbell bench", "杠铃卧推凳", "flat-bench incline-barbell close-grip-bench lying-triceps hip-thrust"],
     ["squat-rack", "Squat rack", "深蹲架", "back-squat front-squat standing-press inverted-row"],
     ["lifting-platform", "Lifting platform", "举重台", "rdl barbell-row deadlift ez-curl sumo-deadlift trap-bar-deadlift"],

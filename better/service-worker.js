@@ -1,9 +1,12 @@
-const RELEASE = "51717017c455041a";
+const RELEASE = "de1958c215c7ed9e";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
 const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
-const APP_SHELL = ["./src/three.js", "./src/three-chest.js",
+const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb",
+  "./src/exercise-swaps.js", "./src/similar-workouts.js", "./src/muscle-profiles.js",
+  "./src/station-references.js", "./src/chest-how-to.js",
+  "./assets/chest/setup.webp", "./assets/chest/select.webp", "./assets/chest/seat.webp", "./assets/chest/pin-demo.webm",
   "./", "./index.html", "./styles.css", "./gym-scene.css", "./station.css", "./manifest.webmanifest",
   "./icons/workout-180.png", "./icons/workout-192.png", "./icons/workout-512.png",
   "./icons/splash-750x1334.png", "./icons/splash-1125x2436.png", "./icons/splash-1170x2532.png",
@@ -58,6 +61,19 @@ self.addEventListener("activate", event => {
   })());
 });
 
+// Safari requests local video in byte ranges, including during offline replay.
+async function cachedVideoRange(response, range) {
+  const bytes = await response.arrayBuffer();
+  const size = bytes.byteLength;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!match || (!match[1] && !match[2])) return new Response(null,{status:416,headers:{"Content-Range":"bytes */"+size}});
+  const start = match[1] ? Number(match[1]) : Math.max(0,size-Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(Number(match[2]),size-1) : size-1;
+  if (start > end || start >= size) return new Response(null,{status:416,headers:{"Content-Range":"bytes */"+size}});
+  return new Response(bytes.slice(start,end+1),{status:206,headers:{"Content-Type":"video/webm","Accept-Ranges":"bytes",
+    "Content-Length":String(end-start+1),"Content-Range":`bytes ${start}-${end}/${size}`}});
+}
+
 self.addEventListener("fetch", event => {
   const { request } = event;
   if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
@@ -75,6 +91,8 @@ self.addEventListener("fetch", event => {
     const cache = await caches.open(CACHE);
     const asset = request.mode === "navigate" ? new URL("./index.html", self.registration.scope).href : request.url;
     const response = await cache.match(new Request(asset), { ignoreSearch: true });
+    if (response && url.pathname.endsWith("/assets/chest/pin-demo.webm") && request.headers?.has("Range"))
+      return cachedVideoRange(response,request.headers.get("Range"));
     if (response) return response;
     if (await preservePreviousShell(cache)) {
       // Requests from tabs opened before the upgrade may still use retired paths.

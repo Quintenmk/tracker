@@ -8,6 +8,7 @@ import { listWorkouts, removeWorkout } from "./workouts.js";
 import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./workout-ui.js";
 
 import { renderLogger } from "./logger.js";
+import { lastVariationSession } from "./exercise-swaps.js";
 import { gymScene } from "./gym-scene.js";
 import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
@@ -15,7 +16,7 @@ import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js"
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
 import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
 import {
-  completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock
+  completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
 } from "./format.js";
 import { renderProgress } from "./progress.js";
 import {
@@ -222,6 +223,12 @@ function sessionName(session) {
   return session.snapshot.workout?.name ?? term(session.day);
 }
 
+function pauseWorkout(id) {
+  return save(next => {
+    if (next.draft?.id === id) pauseSession(next);
+  }, {after:() => go("home")});
+}
+
 function activeWorkoutCard(draft) {
   const keep = button(t("Keep active workout", "保留当前训练"), () => {
     confirmation.hidden = true;
@@ -246,7 +253,9 @@ function activeWorkoutCard(draft) {
     h("h2", {}, sessionName(draft)),
     h("div", {className:"stack"},
       button(t("Resume workout", "继续训练"), () => { primeTimerAudio(); go("workout"); }, "primary"),
-      cancel, confirmation, button(t("Stop workout", "停止训练"), () => go("review"))));
+      cancel, confirmation, h("div", {className:"workout-session-actions"},
+        button(t("Pause workout","暂停训练"),() => pauseWorkout(draft.id)),
+        button(t("Stop workout", "停止训练"), () => go("review")))));
 }
 
 function home(state) {
@@ -261,6 +270,8 @@ function home(state) {
   const begin = id => openDraft(next => {
     if (next.draft) pauseSession(next);
     startNamedSession(next, id);
+    const first = next.draft.snapshot.exercises[0];
+    if (isBetterEdition() && first && !watchMode) next.draft.cursor = {view:"exercise", exerciseId:first.id, setIndex:0};
   });
   const resume = id => openDraft(next => {
     if (!next.pausedDrafts?.some(draft => draft.id === id)) return;
@@ -802,6 +813,14 @@ function show() {
       };
       return h("div", {}, renderLogger(state.draft, {
         update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg",
+        pause:() => pauseWorkout(state.draft.id),
+        lookupHistory(catalogId) {
+          const previous = lastVariationSession(state.sessions,state.draft,catalogId);
+          if (!previous) return null;
+          return {date:previous.session.trainingDate,
+            lines:previous.matches.map(({plan,entry,result}) => setLine(result.ordinal,result,plan,entry,false)),
+            open() { openSessionId = previous.session.id; go("detail"); }};
+        },
         selectChestStack(exerciseId, profileId, onSaved) {
           const draftId = state.draft.id;
           return save(next => {
@@ -946,7 +965,8 @@ try {
   }
   const mobilePhone = isBetterEdition() && !watchMode &&
     matchMedia("(max-width:740px), (pointer:coarse) and (max-height:600px)").matches;
-  if (!mobilePhone) {
+  if (mobilePhone && saved.state.draft) view = "workout";
+  else if (!mobilePhone) {
     if (!watchMode && location.hash === "#gym") view = "lobby";
     else if (saved.state.draft) view = "workout";
   }
