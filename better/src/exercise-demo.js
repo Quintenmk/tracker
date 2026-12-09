@@ -30,9 +30,9 @@ export function exerciseDemo(exerciseId) {
     turn.textContent=options.demoBack?t("Front view","查看正面"):t("Rear view","查看背面");
   });
   const status=h("p",{className:"demo-unavailable",hidden:true},t("3D preview is unavailable on this device.","当前设备无法显示三维示范。"));
-  const controls=h("div",{className:"demo-controls"},play,pose,turn);
-  scene.addEventListener("gym-frame",()=>{
-    const available=scene.dataset.renderer!=="canvas";
+  const controls=h("div",{className:"demo-controls",hidden:true},play,pose,turn);
+  scene.addEventListener("gym-renderer-change",()=>{
+    const available=["three","three-gym"].includes(scene.dataset.renderer);
     status.hidden=available;
     controls.hidden=!available;
   });

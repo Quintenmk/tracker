@@ -266,9 +266,9 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       dialog.addEventListener("close", () => {selector.hidden = true;}, {once:true});
     });
     const zoom = docked && h("dialog", {className:"plate-dialog", "aria-label":t("Select weight","选择重量"),
-      onClose() {
-        view = "station";
-        station.dataset.view = view;
+      onCancel(event) {
+        event.preventDefault();
+        showStack(false);
       }},
       h("div", {className:"station-sheet-heading"}, h("h2", {},t("Select weight","选择重量")), close),
       zoomRack, setupButton);
@@ -303,7 +303,12 @@ export function renderChestStation(session, exercise, unfinished, actions) {
           const selected = zoomRack.querySelector('[aria-pressed="true"]');
           selected?.scrollIntoView({block:"center"});
           if (profile.id === "manual") setupButton.click();
-        } else if (!visible && zoom.open) zoom.close();
+        } else if (!visible && zoom.open) {
+          // A native close event is queued. The next activation can arrive first.
+          view = "station";
+          station.dataset.view = view;
+          zoom.close();
+        }
         return;
       }
       view = visible ? "stack" : "station";

@@ -846,10 +846,6 @@ export function gymScene(options = {}) {
           this.armFrom = departingCamera.armPosition;
           this.armStart = performance.now();
         }
-        if (!this.canvas.getContext("2d")) {
-          this.classList.add("gym-no-canvas");
-          return;
-        }
         this.observer = new ResizeObserver(() => this.redraw());
         this.observer.observe(this);
         this.listeners = new AbortController();
@@ -862,7 +858,7 @@ export function gymScene(options = {}) {
         };
         document.addEventListener("visibilitychange",syncVisibility,{signal:this.listeners.signal});
         matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",() => this.redraw(),{signal:this.listeners.signal});
-        this.canvas.addEventListener("contextlost", () => this.classList.add("gym-no-canvas"), {signal:this.listeners.signal});
+        this.canvas.addEventListener("contextlost", () => this.canvasUnavailable(), {signal:this.listeners.signal});
         this.canvas.addEventListener("contextrestored", () => {
           this.classList.remove("gym-no-canvas");
           this.redraw();
@@ -903,7 +899,36 @@ export function gymScene(options = {}) {
           this.redraw();
         }, {passive:false,signal:this.listeners.signal});
         listen("lostpointercapture", () => { drag = null; });
+        try {
+          if (!this.canvas.getContext("2d")) {
+            this.canvasUnavailable();
+            return;
+          }
+        } catch {
+          this.canvasUnavailable();
+          return;
+        }
+        this.classList.remove("gym-no-canvas");
         this.redraw();
+      }
+      setRenderer(name) {
+        if (this.dataset.renderer === name) return;
+        this.dataset.renderer = name;
+        this.dispatchEvent(new Event("gym-renderer-change"));
+      }
+      canvasUnavailable() {
+        cancelAnimationFrame(this.frame);
+        this.frame = 0;
+        this.classList.add("gym-no-canvas");
+        this.tween = this.pose = this.projection = null;
+        this.dataset.cameraMoving = "false";
+        delete this.dataset.selectorPending;
+        if (this.threeGym) this.threeGym.canvas.style.display = "none";
+        if (this.threePress) {
+          this.threePress.canvas.style.display = "none";
+          this.threePress.decals.hidden = true;
+        }
+        this.setRenderer("unavailable");
       }
       get rowPixels() {
         if(this.options.chestDock) return Math.min(this.clientWidth/.38*stackPitch(this.plateCount),68);
@@ -1160,11 +1185,11 @@ export function gymScene(options = {}) {
             this.threePress.canvas.style.display=threePress ? "block" : "none";
             if(!threePress) this.threePress.decals.hidden=true;
           }
-          this.dataset.renderer=threePress ? "three" : threeGym ? "three-gym" : "canvas";
           const paintOptions={...this.options,compositePress:floorPress,threeGym:threeGym?this.threeGym:null,threePress:threePress ? this.threePress : null,equipmentSetup:setup,adjustment,beltTravel,routeProgress,
             inclinePct:adjustment?.inclinePct ?? setup?.inclinePct ?? this.options.inclinePct,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion};
           try{this.projection=draw(this.canvas,paintOptions,this.pose,this.location);}
           catch(error){if(!threeGym)throw error;this.gymFailed=true;this.threeGym.canvas.style.display="none";this.redraw();return;}
+          this.setRenderer(threePress ? "three" : threeGym ? "three-gym" : "canvas");
           delete this.dataset.selectorPending;
           this.dispatchEvent(new CustomEvent("gym-frame"));
         });

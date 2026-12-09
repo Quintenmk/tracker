@@ -178,15 +178,36 @@ function save(change, { refresh = true, after } = {}) {
         return;
       }
       failedChanges.push(action);
-      setStatus(error instanceof StaleStateError
-        ? t("Another tab saved newer data.", "另一个标签页已保存较新的数据。") : t("Save failed. Your last saved workout is safe.", "保存失败。上次保存的训练记录仍在。"), true);
-      saveState.append(" ", button(t("Retry", "重试"), async () => {
-        const latest = await readState(db).catch(() => null);
-        if (latest) saved = latest;
-        const pending = failedChanges;
-        failedChanges = [];
-        for (const queued of pending) save(queued.change, queued);
-      }));
+      if (error instanceof StaleStateError) {
+        setStatus(t("Another tab saved newer data. Loading it will discard this tab’s unsaved changes.",
+          "另一个标签页已保存较新的数据。加载后将丢弃此标签页尚未保存的更改。"), true);
+        const loadLatest = button(t("Load latest", "加载最新记录"), async () => {
+          loadLatest.disabled = true;
+          const current = await readState(db).catch(() => null);
+          if (!current) {
+            setStatus(t("Saved data could not be read. Loading it will discard this tab’s unsaved changes.",
+              "无法读取已保存的数据。加载成功后将丢弃此标签页尚未保存的更改。"), true);
+            loadLatest.disabled = false;
+            saveState.append(" ", loadLatest);
+            return;
+          }
+          failedChanges = [];
+          saved = current;
+          go("home");
+          setStatus(t("Latest saved workout loaded", "已加载最新保存的训练记录"));
+        });
+        saveState.append(" ", loadLatest);
+      } else {
+        setStatus(t("Save failed. Your last saved workout is safe.", "保存失败。上次保存的训练记录仍在。"), true);
+        const retry = button(t("Retry", "重试"), () => {
+          retry.disabled = true;
+          const pending = failedChanges;
+          failedChanges = [];
+          // Keep the original version guard. Another tab may have written since the interruption.
+          for (const queued of pending) save(queued.change, queued);
+        });
+        saveState.append(" ", retry);
+      }
       return;
     }
     if (activeLanguage() !== (saved.state.settings.language ?? editionLanguage())) applyLanguage(saved.state.settings.language);
@@ -623,7 +644,10 @@ function settings(state) {
     h("details", { className: "card" }, h("summary", {}, t("Wearable support", "穿戴设备支持")),
       h("p", {}, t("Xiaomi Watch 5 supports Android pairing. The iPhone web app currently can’t receive sets or sensor data from the watch.",
         "小米手表 5 支持与 Android 配对。iPhone 上的网页应用目前无法从手表接收组数记录或传感器数据。"))),
-    backupPanel(), transferPanel());
+    backupPanel(), transferPanel(),
+    h("section", { className: "card" }, h("h2", {}, t("App version", "应用版本")),
+      h("p", {}, document.title + " · ", h("code", {}, document.querySelector('meta[name="tracker-release"]')?.content
+        ?? t("Version unavailable", "版本号不可用")))));
 }
 
 function backupPanel() {
@@ -900,21 +924,35 @@ function show() {
 }
 
 function canReload() {
-  return !saved?.state.draft && !["workout", "review", "edit", "builder", "coach"].includes(view) &&
-    !["builder", "edit"].includes(pocketedPage);
+  if (["builder", "edit", "coach"].includes(pocketedPage)) return false;
+  if (saved?.state.draft) return isBetterEdition() && view === "home";
+  return !["workout", "review", "edit", "builder", "coach"].includes(view) && !backupCandidate;
 }
 
 function renderUpdate() {
   updateNotice.hidden = !waitingWorker || !saved || !canReload();
   if (updateNotice.hidden) return;
   updateNotice.replaceChildren(h("div", { className: "banner" },
-    h("p", { role: "status" }, t("New version available", "发现新版本")),
+    h("p", { role: "status" }, saved.state.draft
+      ? t("Update available. Reload to reopen your saved workout.", "发现新版本。重新加载后会打开已保存的训练。")
+      : t("New version available", "发现新版本")),
     button(t("Reload", "重新加载"), async () => {
       await saveQueue;
       const current = await readState(db).catch(() => null);
-      if (!current || !canReload() || failedChanges.length || !waitingWorker) return;
+      if (!canReload() || !waitingWorker || reloadRequested) return;
+      if (!current || failedChanges.length) {
+        updateNotice.querySelector('[role="status"]').textContent = t(
+          "Resolve the save issue before reloading.", "请先解决保存问题，再重新加载。");
+        return;
+      }
+      if (current.version !== saved.version) {
+        updateNotice.querySelector('[role="status"]').textContent = t(
+          "Another tab changed your workout. Reopen Tracker to load the latest save.",
+          "另一个标签页已更改训练。请重新打开应用以读取最新记录。");
+        return;
+      }
       reloadRequested = true;
-      waitingWorker.postMessage({ type: "ACTIVATE_UPDATE" });
+      waitingWorker.postMessage({ type: saved.state.draft ? "ACTIVATE_SAVED_UPDATE" : "ACTIVATE_UPDATE" });
     })));
 }
 
@@ -939,6 +977,12 @@ async function prepareOffline() {
     registration.addEventListener("updatefound", observe);
     observe();
     reportWaiting();
+    navigator.serviceWorker.addEventListener("message", event => {
+      if (!reloadRequested || event.source !== waitingWorker || event.data?.type !== "UPDATE_OTHER_TABS") return;
+      reloadRequested = false;
+      const status = updateNotice.querySelector('[role="status"]');
+      if (status) status.textContent = t("Close the other Tracker tabs, then tap Reload.", "请关闭其他训练记录标签页，然后点重新加载。");
+    });
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (navigator.serviceWorker.controller?.scriptURL !== script) return;
       waitingWorker = null;

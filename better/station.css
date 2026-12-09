@@ -226,6 +226,20 @@ html[data-version="better"] .chest-station .station-deck {
   display:flex; gap:.3rem; width:min(30rem,calc(100% - 1rem)); max-height:44dvh;
   overflow:auto; overflow-x:hidden; scrollbar-width:thin;
 }
+/* The console can scroll when text is enlarged. Keep the primary action
+   outside its scrollport so one tap is enough, even with a running timer. */
+html[data-version="better"] .chest-station:has(.station-console > .station-primary) {
+  --action-height:max(52px,2.6rem);
+  --action-bottom:max(8px,env(safe-area-inset-bottom));
+}
+html[data-version="better"] .chest-station:has(.station-console > .station-primary) .station-deck {
+  inset:auto 0 calc(var(--action-bottom) + var(--action-height) + 6px);
+  max-height:calc(44dvh - var(--action-height)); transform:none; margin-inline:auto;
+}
+html[data-version="better"] .station-console > .station-primary {
+  position:fixed; z-index:3; inset:auto 0 var(--action-bottom); width:min(30rem,calc(100% - 1rem));
+  height:var(--action-height); margin:0 auto; padding-block:4px;
+}
 html[data-version="better"] .chest-station :is(.station-console,.station-tools) {
   padding:0; border:0; background:none; box-shadow:none;
 }
@@ -265,6 +279,13 @@ html[data-version="better"] .chest-station .station-rest-board { position:static
   }
   html[data-version="better"] .marker-machine { order:-1; }
   html[data-version="better"] .station-deck { max-height:41dvh; }
+  html[data-version="better"] .chest-station[data-phase="ready"] .station-console {order:-1;}
+  html[data-version="better"] .chest-station .station-target {padding:5px 8px;}
+}
+@media (max-width:360px) and (max-height:640px) {
+  html[data-version="better"] .chest-station .station-back {padding:2px 8px; font-size:min(.88rem,21px);}
+  html[data-version="better"] .chest-station .station-heading h1 {font-size:1.15rem; margin:.2em 0;}
+  html[data-version="better"] .chest-station .station-set-count {font-size:.75rem;}
 }
 .plate-dialog,.station-dialog {
   color-scheme:dark; color:#fff7eb; background:#17201d; border:1px solid #809087;
@@ -281,8 +302,18 @@ html[data-version="better"] .chest-station .station-rest-board { position:static
 .station-dialog .station-weight-editor { display:grid; gap:.5rem; }
 .station-dialog .station-weight-editor [hidden],.station-dialog [hidden],.plate-dialog [hidden] {display:none!important;}
 .plate-dialog > button { width:100%; margin-top:.65rem; }
+.plate-dialog[open] {
+  display:flex; flex-direction:column; max-width:none; width:min(34rem,calc(100% - 16px));
+  padding:clamp(6px,2vw,14px); max-height:calc(100dvh - max(8px,env(safe-area-inset-top)) - max(8px,env(safe-area-inset-bottom)));
+}
+.plate-dialog > :is(.station-sheet-heading,button) {flex:none;}
+.plate-dialog .station-sheet-heading {flex-wrap:nowrap; margin-bottom:6px; gap:6px;}
+.plate-dialog .station-sheet-heading h2 {min-width:0; font-size:1.12rem;}
+.plate-dialog .station-sheet-heading button {max-width:55%; padding:.22em .4em;}
+.plate-dialog > button {margin-top:6px; padding:.25em .4em;}
 .zoom-rack {
-  --row-size:clamp(48px,12dvh,6.6rem); height:calc(var(--row-size) * 5);
+  --row-size:max(48px,2.5rem,min(12dvh,6.6rem)); height:calc(var(--row-size) * 5); min-height:0;
+  container:plate-rack / inline-size;
   overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#888b7b #292e28;
   background:#181b18; border-radius:.55rem; padding:0 3px;
 }
@@ -294,8 +325,30 @@ html[data-version="better"] .chest-station .station-rest-board { position:static
 }
 .zoom-rack .zoom-plate .plate-marking { font-size:clamp(1.25rem,6.3vw,2.4rem); line-height:1; white-space:nowrap; }
 .zoom-plate .plate-marking small {font-size:.53em; font-weight:550;}
+@container plate-rack (max-width:14rem) {
+  .zoom-plate .plate-marking small {display:block; margin-top:.1em;}
+}
 .pin-hole {display:block; width:.9rem; height:.9rem; border-radius:50%; background:#151917; box-shadow:inset 0 2px 3px #000b;}
 .zoom-plate[aria-pressed=true] .pin-hole { background:#ffcb47; border:2px solid #242820; box-shadow:0 0 0 2px #e6b83d; }
+
+@media (orientation:landscape) and (max-height:510px) {
+  html[data-version="better"] .chest-station .station-heading {
+    top:max(4px,env(safe-area-inset-top)); left:max(6px,env(safe-area-inset-left)); max-width:46%;
+  }
+  html[data-version="better"] .chest-station .station-back {padding:.1em .45em; font-size:min(.88rem,21px);}
+  html[data-version="better"] .chest-station .station-heading h1 {font-size:1.05rem; margin:.12em 0;}
+  html[data-version="better"] .chest-station .station-set-count {font-size:.72rem;}
+  html[data-version="better"] .chest-station .station-markers {
+    inset:max(33%,calc(64px + 2.6rem)) auto auto max(6px,env(safe-area-inset-left)); display:grid; gap:4px; max-width:45%;
+  }
+  html[data-version="better"] .chest-station .station-marker {
+    position:static; width:100%; padding:.2em .45em;
+  }
+  html[data-version="better"] .chest-station:has(.station-console > .station-primary) .station-deck {
+    width:min(52%,28rem); left:auto; right:max(8px,env(safe-area-inset-right)); max-height:49dvh;
+  }
+  html[data-version="better"] .chest-station[data-phase="ready"] .station-console {order:-1;}
+}
 
 html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #gym-world { inset:0; height:100dvh; }
 html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app {

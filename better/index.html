@@ -2,6 +2,7 @@
 <html lang="en" data-edition="en" data-version="better">
   <head>
     <meta charset="utf-8">
+    <meta name="tracker-release" content="6c2f5416e0cfd47e">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#202321">
     <meta name="description" content="Build and log strength, cardio and fitness test workouts offline.">
@@ -92,8 +93,8 @@
         }).catch(error => {
           clearTimeout(slow);
           const reason = location.protocol === "file:"
-            ? message("Open Tracker from its website address in Chrome.", "请使用 Chrome 通过网站地址打开训练记录。")
-            : message("Chrome could not load Tracker.", "浏览器未能加载训练记录。") + " " + error.message;
+            ? message("Open Tracker from its website address in your browser.", "请使用浏览器通过网站地址打开训练记录。")
+            : message("Your browser could not load Tracker.", "浏览器未能加载训练记录。") + " " + error.message;
           offerRetry(reason);
           recoverShell().catch(() => {});
         }).finally(() => clearTimeout(slow));

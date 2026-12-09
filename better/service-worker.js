@@ -1,4 +1,4 @@
-const RELEASE = "494cf658a92edf72";
+const RELEASE = "6c2f5416e0cfd47e";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
@@ -51,6 +51,17 @@ self.addEventListener("install", event => {
 
 self.addEventListener("message", event => {
   if (event.data?.type === "ACTIVATE_UPDATE") event.waitUntil(self.skipWaiting());
+  if (event.data?.type === "ACTIVATE_SAVED_UPDATE" && event.source) {
+    event.waitUntil((async () => {
+      // The active worker still controls these pages while this worker waits.
+      const windows = await self.clients.matchAll({type: "window", includeUncontrolled: true});
+      if (windows.some(client => client.id !== event.source.id && client.url.startsWith(self.registration.scope))) {
+        event.source.postMessage({type: "UPDATE_OTHER_TABS"});
+        return;
+      }
+      await self.skipWaiting();
+    })());
+  }
 });
 
 self.addEventListener("activate", event => {
