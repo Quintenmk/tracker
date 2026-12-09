@@ -211,67 +211,126 @@
   .station-sheet-heading { flex-wrap:wrap; }
 }
 
-@media (max-width:999px), (max-height:549px) {
-  /* Reserve camera space above the controls, including when labels wrap. */
-  html[data-version="better"] .chest-station[data-station="chest-press"] {
-    display:grid; grid-template-rows:auto minmax(0,1fr) auto;
-  }
-  html[data-version="better"] [data-station="chest-press"] > .station-heading {
-    grid-row:1; position:relative; inset:auto; margin:max(.5rem,env(safe-area-inset-top)) var(--edge) .35rem;
-  }
-  html[data-version="better"] [data-station="chest-press"] > tracker-gym-scene {
-    position:relative; inset:auto; grid-row:2; min-height:0;
-  }
-  html[data-version="better"] [data-station="chest-press"] .station-interface {
-    display:contents;
-  }
-  html[data-version="better"] [data-station="chest-press"] .station-deck {
-    grid-row:3; position:relative; inset:auto; justify-self:center;
-    width:min(32rem,calc(100% - 2 * var(--edge))); max-height:48dvh; overflow:auto;
-    margin:.3rem 0 max(.4rem,env(safe-area-inset-bottom)); gap:.25rem;
-  }
-  html[data-version="better"] [data-station="chest-press"] .station-option-menu {
-    grid-template-columns:repeat(auto-fit,minmax(min(100%,6rem),1fr));
-  }
-  html[data-version="better"] [data-station="chest-press"] .workout-session-actions {
-    position:sticky; bottom:0; padding-block:.2rem; background:#1b211e;
-  }
-  html[data-version="better"] [data-station="chest-press"] .station-workset {display:grid;grid-template-columns:1fr 1fr;gap:.45rem;}
-  html[data-version="better"] [data-station="chest-press"] > tracker-gym-scene,
-  html[data-version="better"] [data-station="chest-press"] .station-markers {grid-column:1;grid-row:2;}
-  html[data-version="better"] [data-station="chest-press"] .station-markers {position:relative;inset:auto;min-height:0;}
+html[data-version="better"] .chest-station {
+  --float-bg:#18221ff0; --float-edge:#e9dfc580;
 }
-html[data-version="better"] [data-station="chest-press"] .station-marker {
-  --tag-width:min(8rem,40vw);position:absolute;width:var(--tag-width);
+html[data-version="better"] .chest-station::after { display:none; }
+html[data-version="better"] .station-interface { display:contents; }
+html[data-version="better"] .station-heading { max-width:min(62%,35rem); }
+html[data-version="better"] .station-heading :is(h1,.station-set-count) {
+  text-shadow:0 1px 3px #101714, 0 2px 6px #101714, 0 0 1px #101714;
+}
+html[data-version="better"] .station-heading h1 { font-size:clamp(1.7rem,5vw,3rem); }
+html[data-version="better"] .chest-station .station-deck {
+  position:absolute; inset:auto auto max(.5rem,env(safe-area-inset-bottom)) 50%; transform:translateX(-50%);
+  display:flex; gap:.3rem; width:min(30rem,calc(100% - 1rem)); max-height:44dvh;
+  overflow:auto; overflow-x:hidden; scrollbar-width:thin;
+}
+html[data-version="better"] .chest-station :is(.station-console,.station-tools) {
+  padding:0; border:0; background:none; box-shadow:none;
+}
+html[data-version="better"] .station-workset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; }
+html[data-version="better"] .station-option-menu { display:flex; justify-content:center; flex-wrap:wrap; gap:.3rem; }
+html[data-version="better"] .station-option-menu:empty { display:none; }
+html[data-version="better"] .chest-station :is(.station-target,.station-metric,.station-result,.station-confirm,.station-option-menu button) {
+  border:1px solid var(--float-edge); border-radius:.65rem; background:var(--float-bg); color:#fff9ed;
+}
+html[data-version="better"] .chest-station :is(.station-metric,.station-result,.station-confirm) { padding:.45rem .7rem; }
+html[data-version="better"] .chest-station .station-primary { min-height:52px; }
+.station-target { display:grid; justify-items:start; align-content:center; text-align:start; gap:.08em; }
+.station-target small { font-size:.78em; font-weight:550; }
+.station-target :is(strong,span) { font-size:1.28em; }
+html[data-version="better"] .chest-station .station-markers { position:absolute; inset:0; }
+html[data-version="better"] .chest-station .station-marker {
+  --tag-width:min(9rem,39vw); position:absolute; width:var(--tag-width);
   left:clamp(.3rem,calc(var(--point-x,50%) - var(--tag-width)/2),calc(100% - var(--tag-width) - .3rem));
-  top:clamp(0px,calc(var(--point-y,50%) - 24px),calc(100% - 48px));
+  top:clamp(20%,calc(var(--point-y,50%) - 24px),60%); background:var(--float-bg); color:#fff9ed;
 }
-html[data-version="better"] [data-station="chest-press"] .station-marker::before {display:none;}
-html[data-version="better"] [data-station="chest-press"] .marker-machine { --point-x:25%; }
-html[data-version="better"] [data-station="chest-press"] .marker-stack { --point-x:75%; }
-
-html[data-version="better"] [data-station="chest-press"]:has([data-camera-moving="true"]) .station-marker {visibility:hidden;}
-
-@media (min-width:1000px) and (min-height:550px) {
-  html[data-version="better"] [data-station="chest-press"] .station-heading h1 {
-    font-size:clamp(2rem,2.7vw,3rem);
-  }
-  html[data-version="better"] [data-station="chest-press"] .station-deck {
-    width:clamp(17rem,24vw,22rem); max-height:68dvh; overflow:auto;
+html[data-version="better"] .station-marker::before { display:none; }
+@media (max-width:740px) {
+  html[data-version="better"] [data-surface="station"] #phone-toggle {
+    font-size:clamp(12px,.75rem,18px); white-space:nowrap; padding-inline:6px; gap:4px;
   }
 }
-/* If scaled text cannot fit two projected tags, give each control its own
-   column at the edge of the camera. The equipment remains tappable above. */
+html[data-version="better"] .marker-machine { --point-x:25%; }
+html[data-version="better"] .marker-stack { --point-x:75%; }
+html[data-version="better"] .chest-station:has(> [data-camera-moving="true"]) .station-marker { visibility:hidden; }
+html[data-version="better"] .chest-station .station-rest-board { position:static; width:100%; }
 @container chest-station (max-width:18rem) {
-  html[data-version="better"] [data-station="chest-press"] .station-markers {
-    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-self:end; align-items:stretch;
-    padding:0 6px 6px; gap:6px;
+  html[data-version="better"] .chest-station .station-markers {
+    inset:40% 6px auto; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; align-items:stretch;
   }
-  html[data-version="better"] [data-station="chest-press"] .station-marker {
-    position:static; width:100%; min-width:0; font-size:.86rem; padding:.22em .28em; overflow-wrap:normal;
+  html[data-version="better"] .chest-station .station-marker {
+    position:static; width:100%; font-size:.85rem; padding:.22em .28em;
   }
-  html[data-version="better"] [data-station="chest-press"] .marker-machine { order:-1; }
-  html[data-version="better"] [data-station="chest-press"] .station-deck { width:calc(100% - 12px); }
-  html[data-version="better"] [data-station="chest-press"] .workout-session-actions { position:static; }
-  html[data-version="better"] [data-station="chest-press"] .workout-session-actions button { padding-inline:.25em; }
+  html[data-version="better"] .marker-machine { order:-1; }
+  html[data-version="better"] .station-deck { max-height:41dvh; }
+}
+.plate-dialog,.station-dialog {
+  color-scheme:dark; color:#fff7eb; background:#17201d; border:1px solid #809087;
+  border-radius:1rem; width:min(34rem,calc(100vw - 1rem)); max-height:calc(100dvh - 2rem);
+  margin:auto; padding:.8rem; overflow:auto; overscroll-behavior:contain; pointer-events:auto;
+}
+.plate-dialog::backdrop,.station-dialog::backdrop { background:#11181573; }
+.station-dialog .station-sheet-heading h2,.plate-dialog .station-sheet-heading h2 { color:#fff7eb; margin:0; }
+.station-dialog :is(button,input,select),.plate-dialog button { min-height:48px; }
+.station-dialog :is(button,input,select),.plate-dialog .station-sheet-heading button,.plate-dialog > button {
+  background:#2e3934; border:1px solid #7d8b81; color:#fff7eb;
+}
+.station-dialog .station-stack-description { color:#d5d9cf; }
+.station-dialog .station-weight-editor { display:grid; gap:.5rem; }
+.station-dialog .station-weight-editor [hidden],.station-dialog [hidden],.plate-dialog [hidden] {display:none!important;}
+.plate-dialog > button { width:100%; margin-top:.65rem; }
+.zoom-rack {
+  --row-size:clamp(48px,12dvh,6.6rem); height:calc(var(--row-size) * 5);
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#888b7b #292e28;
+  background:#181b18; border-radius:.55rem; padding:0 3px;
+}
+.zoom-rack .zoom-plate {
+  display:grid; grid-template-columns:minmax(0,1fr) 1.4rem minmax(0,1fr); align-items:center; justify-items:center;
+  width:100%; height:var(--row-size); min-height:48px; padding:.25em; font-variant-numeric:tabular-nums;
+  background:linear-gradient(180deg,#56574b,#474a40 35%,#41443d); color:#fffdf1;
+  border-radius:.25rem; border:0; border-top:2px solid #75766a; border-bottom:3px solid #222520;
+}
+.zoom-rack .zoom-plate .plate-marking { font-size:clamp(1.25rem,6.3vw,2.4rem); line-height:1; white-space:nowrap; }
+.zoom-plate .plate-marking small {font-size:.53em; font-weight:550;}
+.pin-hole {display:block; width:.9rem; height:.9rem; border-radius:50%; background:#151917; box-shadow:inset 0 2px 3px #000b;}
+.zoom-plate[aria-pressed=true] .pin-hole { background:#ffcb47; border:2px solid #242820; box-shadow:0 0 0 2px #e6b83d; }
+
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #gym-world { inset:0; height:100dvh; }
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app {
+  position:fixed; inset:auto 0 0; padding:0 .5rem max(.5rem,env(safe-area-inset-bottom));
+  max-height:56dvh; overflow:auto; overscroll-behavior:contain;
+}
+html[data-version="better"] body[data-surface="log"]:has([data-live-action="start"]) #world-app {
+  bottom:max(68px,calc(3.2rem + env(safe-area-inset-bottom))); max-height:41dvh;
+}
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app main {
+  width:min(30rem,100%); margin:0 auto; padding:0; background:none;
+}
+html[data-version="better"] [data-surface="log"] [data-live-station] {
+  display:grid; gap:.3rem; padding:0; margin:.35rem 0; border:0; background:none;
+  color:#fff9ed; text-shadow:0 1px 3px #101714, 0 0 5px #101714;
+}
+html[data-version="better"] [data-surface="log"] [data-live-station] > :is(h2,h3,p) {margin:0;}
+html[data-version="better"] [data-surface="log"] .live-position { color:#fff9ed; }
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) .logger-footer.timer-only {
+  position:static; background:none; border:0; margin:.2rem 0 0; padding:0;
+}
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) .timer-card {
+  display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem; padding:.35rem .5rem;
+  background:#17201ded; color:#fff9ed; border-color:#758478;
+}
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) .timer-card :is(h3,p,.button-row) {margin:0;}
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) .timer-card > p {display:none;}
+html[data-version="better"] [data-surface="log"] [data-live-station] :is(button,input,select) {text-shadow:none;}
+html[data-version="better"] [data-surface="log"] [data-live-station] > :is(details,fieldset,.field-grid,.field) {
+  background:#17201ded; color:#fff7eb; padding:0 .55rem; border-radius:.6rem;
+}
+html[data-version="better"] [data-surface="log"] [data-live-action="preview"] {
+  position:fixed; left:50%; top:34dvh; transform:translateX(-50%); min-width:8rem;
+}
+html[data-version="better"] [data-surface="log"] [data-live-action="start"] {
+  position:fixed; left:50%; bottom:max(.5rem,env(safe-area-inset-bottom)); transform:translateX(-50%);
+  width:min(30rem,calc(100% - 1rem)); min-height:52px; z-index:4;
 }

@@ -1,10 +1,10 @@
 import { h } from "./dom.js";
 import { correctPairedEquipment, liveExerciseId, liveKind, liveResultDiffers, reconcileEditedEquipment } from "./live-effort.js";
-import { variationPlan } from "./exercise-swaps.js";
+import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { stationForExercise } from "./gym-layout.js";
 import {
-  blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, setLine, targetText, testVenueChoices
+  blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, sessionTargetText, setLine, targetText, testVenueChoices
 } from "./format.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -154,6 +154,7 @@ export function renderHistorySets(session) {
           h("div", {className: "history-set-row"},
             h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
               slot ? targetText({...plan, setCount: 1}) : isMeasuredBlock(plan) ? t("Extra result", "额外结果") : t("Extra set", "额外组")),
+            sessionTargetText(session,plan,slot,true) && h("div", {}, sessionTargetText(session,plan,slot,true)),
             h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true, undefined,
               result?.plannedSetId ? recordedSamples(session.actual, result.plannedSetId, true) : []))))));
     }),
@@ -181,8 +182,9 @@ function loadFields(label, unitLabel, prior, knownUnit) {
   };
 }
 
-function setEditor(session, plan, row) {
+function setEditor(session, original, row) {
   const {ordinal, result, slot} = row;
+  const plan = effectiveExercise(session,original,slot?.id ?? result?.plannedSetId);
   const before = result ?? {};
   const startStatus = statuses.some(([status]) => status === before.status) ? before.status : "not-recorded";
   const status = options(statuses.map(([value, english, chinese]) => [value, t(english, chinese)]), startStatus);
@@ -297,11 +299,12 @@ function setEditor(session, plan, row) {
       if (side.reps.changed()) existing.reps = side.reps.value();
     }
     reconcileEditedEquipment(before,updated);
+    if (plan.plannedName && updated.exercise === plan.name) updated.actualCatalogId = plan.catalogId;
     if (stackChanged && !variantChanged) correctPairedEquipment(plan,updated,stackSelection);
     const loadDiffers = value => value?.value != null && targetValue != null
       && (value.value !== targetValue || value.unit !== targetUnit);
     if ((liveKind(plan) && liveResultDiffers(plan, updated)) || (timed && blockResultDiffers(plan, updated)) ||
-      updated.exercise !== plan.name || loadDiffers(updated.load) ||
+      updated.exercise !== original.name || loadDiffers(updated.load) ||
       sides.some(side => loadDiffers(updated.sides?.[side.side]?.load))
       || (targetValue != null && ((updated.assistanceKg != null && updated.assistanceKg !== targetValue)
         || (updated.heightCm != null && updated.heightCm !== targetValue)))) updated.status = "modified";

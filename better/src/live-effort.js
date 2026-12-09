@@ -345,6 +345,8 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
   } else if (action === "save" && draft.phase === "confirm") {
     const result = confirmedResult(plan,set,draft);
     if (!result) return false;
+    if (session.setTargets?.[setId] && liveResultDiffers(session.snapshot.exercises.find(item => item.id === exerciseId),result))
+      result.status = "modified";
     if (session.ui.chestPress?.[set.id]?.phase === "ready") delete session.ui.chestPress[set.id];
     if (plan.kind === "hold") entry.formConfirmation = null;
     if (plan.kind === "jumps") entry.landingConfirmation = null;

@@ -42,6 +42,12 @@ function itemValues(raw, entry, identity) {
     restS = 0, loadStepKg = null, distanceM, durationS, inclinePct,
   } = raw;
   const fields = [distanceM, durationS, inclinePct];
+  const load = raw.targetLoad;
+  if (load !== undefined && (!load || entry.load?.[0] !== "kg" ||
+      !["kg", "lb"].includes(load.unit) || load.basis !== entry.load[1] || (load.basis === "assistance" && load.unit !== "kg") ||
+      !measurement(load.value, 0, 100000))) {
+    throw new RangeError("Check the target weight, unit and equipment load basis.");
+  }
   if (!int(sets, 1, 50)
     || (entry.repsMin == null ? repsMin !== null || repsMax !== null
       : !int(repsMin, 1, 500) || !int(repsMax, repsMin, 500))
@@ -58,6 +64,7 @@ function itemValues(raw, entry, identity) {
     ...(distanceM == null ? {} : {distanceM}),
     ...(durationS == null ? {} : {durationS}),
     ...(inclinePct == null ? {} : {inclinePct}),
+    ...(load === undefined ? {} : {targetLoad: {value: load.value, unit: load.unit, basis: load.basis}}),
   };
 }
 
@@ -165,10 +172,10 @@ export function namedWorkoutSnapshot(state, workout) {
   const exercises = workout.items.map(item => {
     const entry = choices.get(item.catalogId);
     const {name, equipment, load, key} = entry;
-    const target = load ? {
+    const target = item.targetLoad ?? (load ? {
       value: entry.kind === "hold" ? item.durationS ?? null : null, unit: load[0], basis: load[1],
-    } : null;
-    if (target) variables.push({id: item.id, name, ...target, step: item.loadStepKg,
+    } : null);
+    if (target) variables.push({id: item.id, name, ...target, step: target.unit === "lb" ? null : item.loadStepKg,
       ...(key ? {catalogKey: key} : {})});
     return {
       id: item.id, catalogId: entry.id, name, equipment, target, variableId: target ? item.id : null,

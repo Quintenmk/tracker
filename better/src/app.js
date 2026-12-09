@@ -8,7 +8,9 @@ import { listWorkouts, removeWorkout } from "./workouts.js";
 import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./workout-ui.js";
 
 import { renderLogger } from "./logger.js";
-import { lastVariationSession } from "./exercise-swaps.js";
+import { sessionOverview } from "./session-overview.js";
+import { renderCoachHandoff } from "./coach-handoff.js";
+import { effectiveExercise, lastVariationSession } from "./exercise-swaps.js";
 import { gymScene } from "./gym-scene.js";
 import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
@@ -229,7 +231,7 @@ function pauseWorkout(id) {
   }, {after:() => go("home")});
 }
 
-function activeWorkoutCard(draft) {
+function cancelWorkoutControls(draft) {
   const keep = button(t("Keep active workout", "保留当前训练"), () => {
     confirmation.hidden = true;
     cancel.hidden = false;
@@ -247,15 +249,20 @@ function activeWorkoutCard(draft) {
         if (next.draft?.id !== draft.id || next.draft.transferId !== draft.transferId)
           throw new RangeError(t("This workout is no longer active.", "这次训练已结束。"));
         next.draft = null;
-      }, {after: () => announce(t("Workout discarded", "已丢弃训练"))}), "danger")));
+      }, {after: () => { go("home"); announce(t("Workout discarded", "已丢弃训练")); }}), "danger")));
+  return [cancel,confirmation];
+}
+
+function activeWorkoutCard(draft) {
   return h("section", {className:"hero card"},
     h("span", {className:"eyebrow"}, t("In progress", "进行中")),
     h("h2", {}, sessionName(draft)),
     h("div", {className:"stack"},
       button(t("Resume workout", "继续训练"), () => { primeTimerAudio(); go("workout"); }, "primary"),
-      cancel, confirmation, h("div", {className:"workout-session-actions"},
+      isBetterEdition() && !watchMode ? button(t("Workout overview","训练概览"),() => go("overview")) :
+      [cancelWorkoutControls(draft), h("div", {className:"workout-session-actions"},
         button(t("Pause workout","暂停训练"),() => pauseWorkout(draft.id)),
-        button(t("Stop workout", "停止训练"), () => go("review")))));
+        button(t("Stop workout", "停止训练"), () => go("review")))]));
 }
 
 function home(state) {
@@ -270,8 +277,6 @@ function home(state) {
   const begin = id => openDraft(next => {
     if (next.draft) pauseSession(next);
     startNamedSession(next, id);
-    const first = next.draft.snapshot.exercises[0];
-    if (isBetterEdition() && first && !watchMode) next.draft.cursor = {view:"exercise", exerciseId:first.id, setIndex:0};
   });
   const resume = id => openDraft(next => {
     if (!next.pausedDrafts?.some(draft => draft.id === id)) return;
@@ -309,7 +314,8 @@ function home(state) {
           h("h3", {}, t("Your first workout", "你的第一项训练")),
           h("p", {className:"muted"}, t("Give your plan a name and choose the exercises you want to train.", "为计划命名，并选择想练的动作。"))),
       button(t("New workout", "新建训练"), () => edit(), "primary full new-plan"),
-      !watchMode && button(t("Explore gym", "探索训练场"), enterGymGuide, "full explore-link")),
+      !watchMode && !isBetterEdition() && button(t("Explore gym", "探索训练场"), enterGymGuide, "full explore-link"),
+      !watchMode && isBetterEdition() && button(t("Import workout from LLM","从 LLM 导入训练"), () => { openSessionId = null; go("coach"); }, "full")),
     paused.length ? h("section", { className: "workout-choice" }, h("h2", {}, t("Paused workouts", "暂停的训练")),
       h("div", { className: "stack" }, paused.map(draft => h("div", { className: "paused-workout" }, h("button", {
           type: "button", className: "day-card", onClick: () => resume(draft.id),
@@ -339,7 +345,7 @@ function incompleteSet(exercise, result) {
   if (exercise.kind === "sided") {
     return ["left", "right"].some(side => {
       const measurement = result.sides?.[side];
-      return measurement?.status !== "skipped" && (measurement?.reps == null || measurement.load?.value == null);
+      return measurement?.status !== "skipped" && (measurement?.reps == null || exercise.target && measurement.load?.value == null);
     });
   }
   if (result.reps == null) return true;
@@ -367,7 +373,7 @@ function reviewMissing(session) {
   for (const [index, exercise] of snapshot.exercises.entries()) {
     const logged = actual.exercises[index];
     const sets = exercise.sets.filter(plan =>
-      incompleteSet(exercise, logged?.sets.find(result => result.plannedSetId === plan.id)));
+      incompleteSet(effectiveExercise(session,exercise,plan.id), logged?.sets.find(result => result.plannedSetId === plan.id)));
     if (sets.length) {
       const numbers = sets.map(s => s.ordinal);
       const measured = isMeasuredBlock(exercise);
@@ -558,7 +564,8 @@ function historyDetail(state) {
         if (!navigator.share) { showCopyText(fallback, text); return; }
         try { await navigator.share({ text }); }
         catch (error) { if (error.name !== "AbortError") showCopyText(fallback, text); }
-      }), button(t("Edit workout", "编辑训练记录"), () => go("edit")),
+      }), isBetterEdition() && button(t("Plan next workout with LLM","用 LLM 规划下次训练"), () => go("coach")),
+      button(t("Edit workout", "编辑训练记录"), () => go("edit")),
       !watchMode && button(t("Replay in gym", "在训练场回放"), () => { replayIndex = 0; go("replay"); })),
     h("details", {}, h("summary", {}, t("Workout file", "训练文件")),
       button(t("Send workout file", "发送单次训练文件"), doTransfer)),
@@ -775,7 +782,7 @@ function show() {
   applyTheme(state.settings.theme);
   if (!state.draft) stopWatchingTimer();
   else if (view !== "workout") watchTimer(state.draft.timer, () => {});
-  if (!state.draft && ["workout", "review"].includes(view)) view = "home";
+  if (!state.draft && ["workout", "review", "overview"].includes(view)) view = "home";
   if (view === "replay" && !state.sessions.some(s => s.id === openSessionId)) view = "history";
   if (lastWorkoutId !== state.draft?.id) {
     lastWorkoutStation = null;
@@ -795,12 +802,16 @@ function show() {
       arrangeGym("lobby");
     }),
     home, history: historyList, detail: historyDetail, edit: historyEditor, settings, review,
+    overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
+      cancel:cancelWorkoutControls(state.draft)}),
+    coach: () => renderCoachHandoff(state,{save,back:() => go(openSessionId ? "detail" : "home"),
+      session:state.sessions.find(item => item.id === openSessionId)}),
     replay: () => renderGymReplay(state.sessions.find(s => s.id === openSessionId), replayIndex, {
       pose(station, options) { workoutPlace = station; workoutPose = options; },
       move(index) { replayIndex = index; show(); main.querySelector("[data-step-title]")?.focus({preventScroll:true}); },
       close() { go("detail"); }
     }),
-    progress: renderProgress, info: renderInformation,
+    progress: () => renderProgress(state,id => {openSessionId=id; go("detail");}), info: renderInformation,
     builder: () => renderWorkoutEditor(state, { save, refresh: show, back: () => go("home") }),
     workout: () => {
       const fallback = h("div");
@@ -813,7 +824,7 @@ function show() {
       };
       return h("div", {}, renderLogger(state.draft, {
         update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg",
-        pause:() => pauseWorkout(state.draft.id),
+        pause:() => pauseWorkout(state.draft.id), phoneOverview:() => go("overview"),
         lookupHistory(catalogId) {
           const previous = lastVariationSession(state.sessions,state.draft,catalogId);
           if (!previous) return null;
@@ -861,6 +872,10 @@ function show() {
     }
   };
   const page = pages[view](state);
+  if (view === "overview") {
+    const expanded = new Set([...main.querySelectorAll("details[data-overview-id][open]")].map(el => el.dataset.overviewId));
+    for (const section of page.querySelectorAll("details[data-overview-id]")) section.open = expanded.has(section.dataset.overviewId);
+  }
   if (page.querySelector(".chest-station")) lastWorkoutStation = "chest-press";
   const surface = view === "replay" ? "replay" : view === "lobby" ? "lobby" : view !== "workout" || watchMode ? "phone" :
     page.querySelector(".chest-station") ? "station" : page.querySelector("[data-gym-floor]") ? "floor" : "log";
@@ -868,7 +883,7 @@ function show() {
   main.replaceChildren(page);
   if (surface === "log" && page.querySelector("[data-equipment-control][open]")) world.firstElementChild?.updateScene({equipmentFocus:true});
   const exerciseId = view === "workout" ? state.draft?.cursor?.exerciseId : null;
-  if (surface === "log" && exerciseId && exerciseId !== visibleExerciseId && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!isBetterEdition() && surface === "log" && exerciseId && exerciseId !== visibleExerciseId && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     page.animate([{opacity: .65, transform: "translateY(8px)"}, {opacity: 1, transform: "translateY(0)"}],
       {duration: 220, easing: "ease-out"});
   }
@@ -885,7 +900,7 @@ function show() {
 }
 
 function canReload() {
-  return !saved?.state.draft && !["workout", "review", "edit", "builder"].includes(view) &&
+  return !saved?.state.draft && !["workout", "review", "edit", "builder", "coach"].includes(view) &&
     !["builder", "edit"].includes(pocketedPage);
 }
 
@@ -1028,7 +1043,7 @@ try {
     } else if (view === "workout" && station.id === workoutPlace?.id &&
                world.firstElementChild?.dataset.cameraMoving !== "true") {
       const panel = main.querySelector("[data-live-station]");
-      const action = {ready:"start", active:"finish"}[panel?.dataset.livePhase];
+      const action = {ready:isBetterEdition() ? "preview" : "start", active:"finish"}[panel?.dataset.livePhase];
       if (action) panel.querySelector(`[data-live-action="${action}"]`)?.click();
     }
   });

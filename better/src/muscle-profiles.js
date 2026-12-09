@@ -1,5 +1,9 @@
+import { additionalMuscles, buildCatalogueProfiles } from "./muscle-catalogue.js";
+
+const catalogue = buildCatalogueProfiles();
 // Curated movement roles. IDs are shared across variations and independent of language.
 export const MUSCLES = {
+  ...additionalMuscles,
   chest: {
     name: ["Chest (pectoralis major)", "胸部（胸大肌）"],
     action: ["Brings the upper arms together in front of the chest.", "使两侧上臂在胸前靠拢。"]
@@ -15,6 +19,7 @@ export const MUSCLES = {
 };
 
 export const EVIDENCE = {
+  ...catalogue.evidence,
   machine: {
     title: ["NASM · Chest press machine", "NASM · 坐姿器械推胸"],
     url: "https://www.nasm.org/resource-center/exercise-library/chest-press-machine",
@@ -43,6 +48,7 @@ export const EVIDENCE = {
 
 const pressMuscles = ["anteriorDeltoid", "triceps"];
 export const MUSCLE_PROFILES = {
+  ...catalogue.profiles,
   "chest-press": {
     primary: ["chest"], secondary: pressMuscles, equipment: "machine",
     setup: ["Seated chest press machine", "坐姿推胸机"],

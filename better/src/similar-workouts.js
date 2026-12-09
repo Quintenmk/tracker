@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
+import { equipmentGroups } from "./muscle-catalogue.js";
 import { MUSCLES, MUSCLE_PROFILES, EVIDENCE, hasMuscleProfile, rankedAlternatives } from "./muscle-profiles.js";
 import { exerciseCatalog } from "./programs.js";
 import { term } from "./terms.js";
@@ -9,6 +10,7 @@ export { hasMuscleProfile };
 const names = new Map(exerciseCatalog({}).map(entry => [entry.id, entry.name]));
 const exerciseName = id => term(names.get(id));
 const muscleNames = ids => ids.map(id => t(...MUSCLES[id].name)).join(t(", ", "、"));
+export const primaryMuscleNames = id => hasMuscleProfile(id) ? muscleNames(MUSCLE_PROFILES[id].primary) : "";
 const button = (label, onClick, attrs = {}) => h("button", {type: "button", onClick, ...attrs}, label);
 
 function svg(tag, attributes = {}, ...children) {
@@ -18,13 +20,33 @@ function svg(tag, attributes = {}, ...children) {
   return node;
 }
 
-// Each drawing is an original schematic of the upper body, in front and back views.
-// The same muscle IDs drive the drawing, its text controls, and the ranking.
+// Original bilateral schematics. Each visible region has an equivalent labeled button.
 const silhouette = "M43 32 Q36 37 26 38 Q16 39 13 54 L8 76 1 101 Q0 105 5 106 Q10 107 12 102 L23 78 28 62 Q29 74 34 85 L32 104 Q50 112 68 104 L66 85 Q71 74 72 62 L77 78 88 102 Q90 107 95 106 Q100 105 99 101 L92 76 87 54 Q84 39 74 38 Q64 37 57 32 L57 27 43 27 Z";
+const leg = "M33 95 Q26 107 29 125 L34 145 Q31 158 35 174 L36 188 32 194 Q31 198 43 196 L44 174 47 153 48 132 51 115 50 99 Z";
+const mirrored = "translate(100 0) scale(-1 1)";
+const rear = new Set(["triceps", "posteriorDeltoid", "traps", "middleBack", "lats", "lowerBack", "glutes", "hamstrings", "calves"]);
+const lowerBody = new Set(["glutes", "quadriceps", "hamstrings", "abductors", "adductors", "hipFlexors", "calves"]);
 const regions = {
   chest: "M49 44 Q39 40 28 43 L24 50 Q27 58 34 61 Q41 63 48 59 Z",
   anteriorDeltoid: "M27 41 Q17 40 15 51 L14 57 Q18 57 24 51 Z",
-  triceps: "M15 54 Q20 58 25 57 Q26 66 20 73 L15 78 Q11 70 15 54 Z"
+  lateralDeltoid: "M20 42 Q15 44 14 49 L12 58 16 59 Q21 54 21 49 Z",
+  posteriorDeltoid: "M29 40 Q18 39 15 50 L16 55 Q25 55 31 45 Z",
+  deltoids: "M27 40 Q16 39 13 52 L13 59 20 57 28 46 Z",
+  triceps: "M15 55 Q20 59 25 57 Q26 66 20 73 L15 78 Q11 70 15 55 Z",
+  biceps: "M18 56 L25 53 Q27 62 22 69 L16 76 Q13 67 18 56 Z",
+  forearms: "M13 75 Q17 77 19 75 L13 89 6 101 4 100 8 83 Z",
+  traps: "M44 32 L49 35 49 55 35 46 27 41 Q38 38 44 32 Z",
+  middleBack: "M47 54 L33 46 31 54 38 66 48 67 Z",
+  lats: "M29 55 L36 63 46 69 44 84 36 79 31 68 Z",
+  lowerBack: "M45 73 L49 69 49 94 37 99 36 89 Z",
+  abdominals: "M48 63 L39 63 36 71 38 88 45 97 48 98 Z",
+  glutes: "M47 94 L36 94 Q29 99 29 110 Q34 119 44 115 L49 108 Z",
+  hipFlexors: "M34 95 L46 100 48 108 43 112 38 103 Z",
+  quadriceps: "M32 110 Q39 113 42 110 L44 123 41 140 37 145 Q32 136 31 125 Z",
+  hamstrings: "M31 117 Q38 121 46 116 L45 132 40 145 35 142 32 130 Z",
+  calves: "M35 149 Q40 152 45 147 L44 160 39 179 36 176 33 162 Z",
+  adductors: "M45 111 L49 111 47 131 43 141 43 130 Z",
+  abductors: "M33 97 Q29 100 28 110 L30 122 34 115 35 104 Z"
 };
 function muscleMap(profile) {
   const detail = h("p", {className: "muscle-explanation", role: "status"});
@@ -34,22 +56,26 @@ function muscleMap(profile) {
     detail.textContent = t(...MUSCLES[id].action);
   }
   const legend = h("div", {className: "muscle-legend"});
-  const map = svg("svg", {viewBox: "0 0 232 131", class: "muscle-drawing", role: "group",
-    "aria-label": t("Muscle diagram, front and back of the upper body", "上半身肌肉图，正面和背面")});
+  const muscles = [...profile.primary, ...profile.secondary];
+  const fullBody = muscles.some(id => lowerBody.has(id));
+  const map = svg("svg", {viewBox: fullBody ? "0 0 232 220" : "0 0 232 131", class: "muscle-drawing", role: "group",
+    "aria-label": t("Muscle diagram, front and back", "肌肉图，正面和背面")});
   for (const [back, offset] of [[false, 6], [true, 126]]) {
     const body = svg("g", {transform: "translate(" + offset + " 0)"},
+      ...(fullBody ? [svg("path", {class: "muscle-body", d: leg}),
+        svg("path", {class: "muscle-body", d: leg, transform: mirrored})] : []),
       svg("path", {class: "muscle-body", d: silhouette}),
       svg("ellipse", {class: "muscle-body", cx: 50, cy: 17, rx: 12, ry: 15}),
-      svg("text", {class: "muscle-view", x: 50, y: 126, "text-anchor": "middle"},
+      svg("text", {class: "muscle-view", x: 50, y: fullBody ? 215 : 126, "text-anchor": "middle"},
         back ? t("Back", "背面") : t("Front", "正面")));
-    for (const id of [...profile.primary, ...profile.secondary]) {
-      if (back !== (id === "triceps")) continue;
+    for (const id of muscles) {
+      if (back !== rear.has(id)) continue;
       const primary = profile.primary.includes(id);
       const role = primary ? t("Primary", "主要") : t("Supporting", "辅助");
       const label = role + " · " + t(...MUSCLES[id].name);
       const group = svg("g", {class: "muscle-region " + (primary ? "primary" : "support"),
         role: "button", tabindex: "0", "aria-label": label},
-        svg("path", {d: regions[id]}), svg("path", {d: regions[id], transform: "translate(100 0) scale(-1 1)"}));
+        svg("path", {d: regions[id]}), svg("path", {d: regions[id], transform: mirrored}));
       group.addEventListener("click", () => select(id));
       group.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") {
@@ -95,10 +121,9 @@ function sharedMuscles(match) {
 
 // Opening, filtering, comparing, and closing are read-only. Only the explicit
 // action on a candidate invokes the context-specific plan or session callback.
-export function showSimilarWorkouts(id, {onChoose, actionLabel} = {}) {
+export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {}) {
   if (!hasMuscleProfile(id)) return;
-  const profile = MUSCLE_PROFILES[id];
-  const title = h("h2", {id: "similar-workouts-title"}, t("Similar workouts", "相似动作"));
+  const title = h("h2", {id: "similar-workouts-title"}, t("Similar exercises", "相似动作"));
   const content = h("div", {className: "similar-content"});
   const footer = h("div", {className: "similar-footer"});
   const dialog = h("dialog", {className: "similar-dialog", "aria-labelledby": title.id,
@@ -108,11 +133,10 @@ export function showSimilarWorkouts(id, {onChoose, actionLabel} = {}) {
   const feedback = h("p", {className: "muted", role: "status"});
   const filter = h("select", {id: "similar-equipment", onChange: renderCandidates},
     h("option", {value: ""}, t("Any equipment", "全部器材")),
-    h("option", {value: "dumbbells"}, t("Dumbbells", "哑铃")),
-    h("option", {value: "machine"}, t("Machine", "器械")));
+    ...Object.entries(equipmentGroups).map(([value, name]) => h("option", {value}, t(...name))));
 
   function renderCandidates() {
-    const matches = rankedAlternatives(id, filter.value);
+    const matches = rankedAlternatives(id, filter.value).filter(match => !canChoose || canChoose(match.id));
     candidates.replaceChildren(...matches.map(match => h("li", {},
       h("button", {type: "button", className: "similar-candidate", "data-candidate": match.id,
         onClick: () => compare(match)},

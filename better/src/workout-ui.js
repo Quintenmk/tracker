@@ -2,7 +2,7 @@ import { h } from "./dom.js";
 import { translatedInstruction } from "./exercise-zh.js";
 import { isBetterEdition, t } from "./i18n.js";
 import { createCustomExercise, exerciseCatalog } from "./programs.js";
-import { hasMuscleProfile, showSimilarWorkouts } from "./similar-workouts.js";
+import { hasMuscleProfile, primaryMuscleNames, showSimilarWorkouts } from "./similar-workouts.js";
 import { createWorkout, createWorkoutItem, removeWorkout, updateWorkout, workoutLoadOptions } from "./workouts.js";
 import { term } from "./terms.js";
 
@@ -113,7 +113,13 @@ function itemEditor(state, entry, item, index, refresh) {
       else if (openedItem === item.id) openedItem = null;
     } },
     h("summary", {}, h("strong", {}, catalogueName(entry)), summary),
+    isBetterEdition() && hasMuscleProfile(entry.id) && h("p", {className:"target-muscles"},
+      h("strong", {}, t("Muscles targeted", "目标肌群")), " · ", primaryMuscleNames(entry.id)),
     entry.instruction ? h("p", { className: "muted" }, translatedInstruction(entry.instruction, entry.id, entry.name)) : null,
+    item.targetLoad && h("div", {className:"buttons"},
+      h("span", {}, t("Target weight", "目标重量") + " · " + item.targetLoad.value + " " +
+        term(item.targetLoad.unit) + " " + term(item.targetLoad.basis)),
+      button(t("Clear target weight", "清除目标重量"), () => { delete item.targetLoad; refresh(); })),
     h("div", { className: "program-fields" },
       numeric(item, "sets", count, { min: 1, max: 50, required: true }),
       !timed && entry.repsMin != null ? [
@@ -130,11 +136,19 @@ function itemEditor(state, entry, item, index, refresh) {
       h("div", { onInput: updateWeights }, numeric(item, "loadStepKg", t("Step (kg)", "每档增量（公斤）"), { min: ".01", max: 1000, step: "any" })),
       weights) : null,
     h("div", { className: "buttons" },
-      isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar workouts", "相似动作"), () => showSimilarWorkouts(entry.id, {
+      isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar exercises", "相似动作"), () => showSimilarWorkouts(entry.id, {
         actionLabel: t("Replace in this plan", "替换计划中的动作"),
         onChoose: id => {
-          item.catalogId = id;
-          if (entry.id === "chest-press" || id === "chest-press") item.loadStepKg = null;
+          const replacement = exerciseCatalog(state).find(exercise => exercise.id === id);
+          const next = createWorkoutItem(replacement, {id: item.id, sets: item.sets, restS: item.restS});
+          if (entry.repsMin != null && replacement.repsMin != null) {
+            next.repsMin = item.repsMin;
+            next.repsMax = item.repsMax;
+          }
+          if (entry.equipment === replacement.equipment && entry.load?.[1] === replacement.load?.[1]) {
+            next.loadStepKg = item.loadStepKg;
+          }
+          draft.items[index] = next;
           openedItem = item.id;
           refresh();
         }
@@ -179,7 +193,7 @@ function cataloguePicker(catalogue, { save, refresh }) {
     });
     results.replaceChildren(...matches.map(entry => h("li", {},
       h("div", {}, h("strong", {}, catalogueName(entry)), h("small", { className: "muted" }, term(entry.equipment)),
-        isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar workouts", "相似动作"), () => showSimilarWorkouts(entry.id, {
+        isBetterEdition() && hasMuscleProfile(entry.id) && button(t("Similar exercises", "相似动作"), () => showSimilarWorkouts(entry.id, {
           actionLabel: t("Add to workout", "添加到训练计划"),
           onChoose: id => addExercise(catalogue.find(candidate => candidate.id === id), refresh)
         }), "catalog-compare")),

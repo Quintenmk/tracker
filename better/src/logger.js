@@ -3,7 +3,8 @@ import { isChestPress, unfinishedChestSet } from "./chest-press.js";
 import { renderChestStation } from "./chest-station.js";
 import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
-import { canSwapRemaining, effectiveExercise, swapRemaining } from "./exercise-swaps.js";
+import { canSwapRemaining, effectiveExercise, setSessionTarget, swapRemaining, validVariation, variationPlan } from "./exercise-swaps.js";
+import { MUSCLES, rankedAlternatives } from "./muscle-profiles.js";
 import { renderLiveStation } from "./live-station.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import {
@@ -1292,7 +1293,11 @@ export function renderLogger(session, actions) {
   const cursor = session.cursor;
   const planned = cursor?.view === "exercise" && session.snapshot.exercises.find(item => item.id === cursor.exerciseId);
   const exercise = planned && effectiveExercise(session,planned,planned.sets[cursor.setIndex ?? 0]?.id);
+  const better = isBetterEdition() && !actions.compact;
   if (planned && isBetterEdition()) actions = {...actions,
+    setTargetReps:(exerciseId,setId,count) => actions.update(draft => setSessionTarget(draft,exerciseId,setId,{reps:count})),
+    setTargetWeight:(exerciseId,setId,value,unit,basis) => actions.update(draft => setSessionTarget(draft,exerciseId,setId,
+      {target:value == null ? null : {value,unit,basis}})),
     previousExercise:actions.lookupHistory?.(liveExerciseId(exercise)),
     swapRemaining:canSwapRemaining(session,planned) ? id => actions.update(draft => swapRemaining(draft,planned.id,id)) : null};
   const sessionActions = () => h("div", {className:"workout-session-actions"},
@@ -1324,7 +1329,7 @@ export function renderLogger(session, actions) {
     draft.cursor = null;
   }) : null;
   if (station && (!cursor.manual || liveStation)) {
-    const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
+    const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(planned) + 1];
     return renderChestStation(session, exercise, unfinished, {
       ...actions, wrapUp, nextStationId:nextWorkoutStation(session,exercise,currentSet), overview: () => open(null),
       editSets: () => open({ ...cursor, manual: true }),
@@ -1344,7 +1349,12 @@ export function renderLogger(session, actions) {
       const position = openExercise(session, item);
       const actual = actualSet(session, item, item.sets[position.setIndex]);
       const current = effectiveExercise(session,item,item.sets[position.setIndex].id);
-      return {id: item.id, name: exerciseName(current), go: () => open(position), place: stationForExercise(current, actual),
+      const pendingSlot = item.sets.find(slot => !actualSet(session,item,slot));
+      const nextPlan = pendingSlot && effectiveExercise(session,item,pendingSlot.id);
+      const floorPlan = better && nextPlan && !unfinished && !effort ? nextPlan : current;
+      const floorPosition = floorPlan === nextPlan ? {...position,setIndex:item.sets.indexOf(pendingSlot)} : position;
+      return {id: item.id, original:item, nextPlan, name: exerciseName(floorPlan), go: () => open(floorPosition),
+        place: stationForExercise(floorPlan, floorPlan === nextPlan ? null : actual),
         pending: !session.ui?.endedExercises?.includes(item.id) && item.sets.some(set => needsSetInput(session, item, set))};
     });
     if (hasRun) destinations.unshift({id: "legacy-run", name: t("Run", "跑步"), go: () => open({view: "run"}),
@@ -1353,6 +1363,21 @@ export function renderLogger(session, actions) {
     const next = destinations.find(item => item.id === (unfinished?.exerciseId ?? effort?.exerciseId)) ?? destinations.find(item => item.pending);
     const others = destinations.filter(item => item !== next);
     const choose = (item, title = item.name) => button(title, item.go, {className: "floor-choice", "aria-label": title});
+    const similar = item => {
+      if (!better || !item.original || !item.nextPlan || !canSwapRemaining(session,item.original)) return null;
+      const originalId = liveExerciseId(item.original);
+      const candidates = rankedAlternatives(liveExerciseId(item.nextPlan)).filter(({id}) =>
+        id === originalId || validVariation(item.original,id));
+      if (!candidates.length) return null;
+      return h("details",{className:"floor-similar"},h("summary",{},t("Similar exercises","相似动作")),
+        candidates.map(({id,sharedPrimary}) => {
+          const name = exerciseName(variationPlan(item.original,id));
+          return h("button",{type:"button",className:"floor-choice","aria-label":name,
+            onClick:() => actions.update(draft => {
+              if (swapRemaining(draft,item.id,id)) draft.cursor = null;
+            })},h("strong",{},name),h("small",{},sharedPrimary.map(muscle => t(...MUSCLES[muscle].name)).join(" · ")));
+        }));
+    };
     const shared = h("div", {className: "floor-shared", hidden: true});
     const roomIds = new Set(destinations.map(item => item.place.room));
     const initialPlace = (next ?? destinations[0])?.place;
@@ -1373,17 +1398,17 @@ export function renderLogger(session, actions) {
         h("span", {className: "floor-session"}, t(`Session #${session.number}`, `第 ${session.number} 次训练`)),
         h("h1", {}, session.snapshot.workout?.name ?? term(session.day))),
       next && h("div", {className: "floor-next"},
-        h("small", {}, t("Up next", "下一个动作") + " · " + t(next.place.name, next.place.zh)), choose(next)),
+        h("small", {}, t("Up next", "下一个动作") + " · " + t(next.place.name, next.place.zh)), choose(next),similar(next)),
       shared,
       others.length > 0 && h("details", {className: "floor-list"}, h("summary", {}, t("Workout exercises", "训练动作")),
         roomIds.size > 1 && h("label", {className: "field"}, t("View workout area", "查看训练所在区域"),
           h("select", {onChange: event => { shared.hidden = true; actions.lookAtRoom(event.target.value); }},
             GYM_ROOMS.filter(room => roomIds.has(room.id)).map(room =>
               h("option", {value: room.id, selected: room.id === initialPlace?.room}, t(room.name, room.zh))))),
-        others.map(item => choose(item))),
+        others.map(item => [choose(item),similar(item)])),
       !session.snapshot.workout && button(t("Log additional tests", "记录其他测试"), () => open({view: "tests"})),
       timer.mount,
-      sessionActions());
+      better ? button(t("Workout overview","训练概览"),actions.phoneOverview) : sessionActions());
   }
   if (!actions.compact && !overview) {
     const selection = exercise && (result ? result.equipmentSelection : priorEquipmentChoice(exercise,actualExercise(session,exercise.id),here));
@@ -1407,7 +1432,7 @@ export function renderLogger(session, actions) {
   const live = exercise && liveKind(exercise) && (!actions.compact && !cursor.manual || working || exercise.plannedName);
   const choiceClass = actions.compact ? "compact-choice" : "card";
   return h("div", { className: actions.compact ? "logger-stack logger-compact" : "logger-stack" },
-    !overview && button(t("Workout overview", "训练概览"), () => open(null)),
+    !overview && button(better ? t("Gym floor","训练场") : t("Workout overview", "训练概览"), () => open(null)),
     station && cursor.manual && button(t("Back to chest press station", "返回推胸训练区"),
       () => open(openExercise(session, exercise))),
     showRun && renderRun(session, actions),
@@ -1436,10 +1461,10 @@ export function renderLogger(session, actions) {
             "已记录 " + recorded + " 组，共 " + item.sets.length + " 组")));
       }),
       !session.snapshot.workout && button(t("Log additional tests", "记录其他测试"), () => open({ view: "tests" }))),
-    wrapUp && button(t("Finish exercise here", "在此结束动作"), wrapUp, {className: "full"}),
+    wrapUp && (!better || !live) && button(t("Finish exercise here", "在此结束动作"), wrapUp, {className: "full"}),
     !overview ? [
       h("div", { className: "thumb-actions logger-footer timer-only" }, timer.mount),
-      sessionActions()
+      !better && sessionActions()
     ] : h("div", { className: "thumb-actions logger-footer" }, timer.mount,
       sessionActions()));
 }

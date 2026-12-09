@@ -682,6 +682,7 @@ function previousSessionView(session) {
       const extra = entry?.sets.filter((set) => !plan.sets.some(({id}) => id === set.plannedSetId)) ?? [];
       return {
         name: plan.name, kind: plan.kind, variableId: plan.variableId, target: plan.target,
+        ...(plan.catalogId && {catalogId:plan.catalogId}), ...(plan.sideUnit && {sideUnit:plan.sideUnit}),
         ...(plan.testKind ? {testKind: plan.testKind} : {}), ...(plan.metrics ? {metrics: plan.metrics} : {}),
         formConfirmation: entry?.formConfirmation,
         landingConfirmation: entry?.landingConfirmation,
@@ -913,6 +914,7 @@ export function finishSession(state, now = new Date()) {
     delete session.ui.endedExercises;
     delete session.ui.chestPress;
     delete session.ui.liveEffort;
+    if (Object.keys(session.ui.setVariations ?? {}).length) session.setVariations = {...session.ui.setVariations};
     delete session.ui.setVariations;
     if (!Object.keys(session.ui).length) delete session.ui;
   }

@@ -410,9 +410,10 @@ function cableCross(p) {
     p.box([x,outlet,.11],[.14,.20,.14],ALLOY);
     wheel(p,x,outlet,.18,.079,.055,{facets:10});
     beam(p,[x+s*.063,outlet,.15],[x+s*.12,outlet,.16],.029,yellow);
-    const hand = x - s * (.13 + travel * .22);
-    const y = outlet + (low ? .10 : -.30) + travel * (low ? .28 : -.13);
-    const z = .31 + travel * .17;
+    const contact=p.demonstrating && active && p.contacts?.hands?.[s<0?0:1];
+    const hand = contact?contact[0]:x - s * (.13 + travel * .22);
+    const y = contact?contact[1]+.14:outlet + (low ? .10 : -.30) + travel * (low ? .28 : -.13);
+    const z = contact?contact[2]:.31 + travel * .17;
     beam(p,[x,outlet,.16],[hand,y,z],.021,cable);
     beam(p,[hand,y,z],[hand - s * .09,y-.14,z],.021,chrome);
     beam(p,[hand,y,z],[hand + s * .09,y-.14,z],.021,chrome);
@@ -503,6 +504,7 @@ function dumbbellRack(p) {
       for (const side of sides) {
         const bellX=x+side*.093;
         const selected=(chosen>=0 ? index===chosen : !rows.length && index===7) && (p.family==="rack-pair" || side>0);
+        if(selected && p.demonstrating)continue;
         const lift=selected ? p.amount : 0;
         const returning=index===previous && previous!==chosen && (p.family==="rack-pair" || side>0);
         const travel=p.adjust?.progress ?? 1;
@@ -530,6 +532,7 @@ function benchRack(p) {
     beam(p,[s*.59,1.22,-.44],[s*.59,1.22,-.31],.059,frame);
     beam(p,[s*.59,.14,-.69],[s*.59,.72,-.44],.072,frame);
   }
+  if(p.demonstrating)return;
   if(p.family==="hip-bar") barbell(p,.33+p.amount*.19,.68);
   else if(p.family==="ez-bar") ezBar(p,1.12+p.amount*.15,-.14+p.amount*.15);
   else barbell(p,1.26+p.amount*.10,-.32+p.amount*.22);
@@ -540,6 +543,7 @@ function freeBench(p) {
   const upright = p.family === "upright-pair";
   const incline = p.family === "incline-pair" || !p.family;
   adjustableBench(p, upright ? 1.27 : incline ? .50 : 0);
+  if(p.demonstrating)return;
   if (p.family==="bench-contact") {
     if(p.amount>0) lightGrip(p,[-.17,.54,.52],[.17,.54,.52]);
     return;
@@ -565,7 +569,7 @@ function squatRack(p) {
   if (p.family==="fixed-rack-bar") {
     beam(p,[-.76,.91,.47],[.76,.91,.47],.05,chrome);
     if(p.amount>0) for(const s of sides) lightGrip(p,[s*.25,.91,.47],[s*.39,.91,.47]);
-  } else barbell(p,1.50+p.amount*.09,.57+p.amount*.20);
+  } else if(!p.demonstrating)barbell(p,1.50+p.amount*.09,.57+p.amount*.20);
   adjustedPlates(p);
 }
 
@@ -573,6 +577,7 @@ function platform(p) {
   p.box([0,.045,0],[2.28,.085,1.88],RUBBER);
   p.box([0,.092,0],[1.20,.015,1.83],WOOD);
   for (const x of [-.35,0,.35]) beam(p,[x,.102,-.88],[x,.102,.88],.008,frame);
+  if(p.demonstrating)return;
   if(p.family==="ez-bar") ezBar(p,.14+.28*p.amount,.32);
   else if(p.family!=="trap-bar") barbell(p,.14+(p.family==="platform-bar"?p.amount*.27:0),.32,1.08);
   // Hex bar staged at the back edge of the platform.
@@ -746,7 +751,7 @@ function plyoBox(p) {
   if(measured) p.label?.(Math.round(p.setup.heightCm*10)/10+" cm",[-side+.038,h*.43,front+.006],.075,"#eee9df");
   p.pickPart?.("machine");
   if(p.family==="box-surface" && p.amount>0) lightGrip(p,[-side,h+.012,front],[side,h+.012,front]);
-  if(p.family==="box-dumbbell") {
+  if(p.family==="box-dumbbell" && !p.demonstrating) {
     p.pickPart?.("equipment");
     for (const s of sides) dumbbell(p,s*(side+.21),.10+p.amount*.46+.07*(p.adjust?.exchange??0),.21,.30,.087);
     p.pickPart?.("machine");
@@ -757,6 +762,7 @@ function mat(p) {
   p.box([0,.028,0],[.91,.055,1.92],PAD);
   for (let i = 0; i < 20; i++) beam(p,[-.42,.057,-.81+i*.086],[.42,.057,-.81+i*.086],.006,frame);
   beam(p,[-.43,.10,-.91],[.43,.10,-.91],.128,grip);
+  if(p.demonstrating)return;
   if(!p.family || p.family==="ab-wheel") {
     const z=.03+.34*p.amount;
     for(const s of sides) wheel(p,-.51+s*.032,.15,z,.14,.045,{facets:12,colour:"#343a3b"});
@@ -1005,11 +1011,11 @@ const equipmentModels = Object.freeze({
 export const GYM_MODEL_IDS = Object.freeze(Object.keys(equipmentModels));
 
 export function drawGymEquipment(p, type, {motion, amount=0, inclinePct=0, equipmentSetup, equipmentFocus=false,
-    adjustment, exerciseId, effortLabel, phase="ready", beltTravel} = {}) {
+    adjustment, exerciseId, effortLabel, phase="ready", beltTravel, demonstrating=false, contacts} = {}) {
   const selected = motion && motion.family !== "neutral";
   const canAdjust=phase === "ready";
   const painter={...p,
-    model:type, setup:equipmentSetup, focused:equipmentFocus, adjust:adjustment, exerciseId, effortLabel, beltTravel,
+    model:type, setup:equipmentSetup, focused:equipmentFocus, adjust:adjustment, exerciseId, effortLabel, beltTravel, demonstrating, contacts,
     pickPart: p.pick && ((kind,index,stack)=>p.pick(canAdjust ? kind : "machine",index,stack)),
     family: selected ? motion.family : undefined,
     amount: selected && Number.isFinite(amount) ? Math.min(1,Math.max(0,amount)) : 0,

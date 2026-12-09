@@ -62,11 +62,19 @@ function cameraFor(view, width, height, count, row, orbit, {room,station}, motio
   const x = station?.x ?? 0, z = station?.z ?? 0;
   const centre = !station ? 1.10 : station === chest ? .80 : Math.max(.19,modelAt(station).height*.49);
   const rise = centre < .65 ? .65 : 0;
+  if(options.demo) {
+    const low=["floor","bridge"].includes(options.demoFamily);
+    const hang=options.demoFamily==="hang";
+    const bench=["adjustable-bench","barbell-bench"].includes(station?.model);
+    const subjectZ=station?.model==="dumbbells"?.46:0;
+    return [x,low?.52:hang?1.25:bench?.77:.92,z+subjectZ,(bench?1.0:.61)+orbit+(options.demoBack?Math.PI:0),5.4,.57,
+      Math.min(width*.40,height*(low?.63:hang?.35:.44)),.5,.48];
+  }
   if(options.chestDock && view==="station") {
     return [x+.05,.80,z,.24+orbit,4.7,.74,Math.min(width*.60,height*.51),.5,.51];
   }
   if(options.chestDock && view==="stack") {
-    const scale=Math.min(width/.56,height*.18/stackPitch(count),62/stackPitch(count));
+    const scale=Math.min(width/.38,68/stackPitch(count));
     return [x+stackX,stackY(row,count),z+plateFace,0,1.8,0,scale,.5,.5];
   }
   if (view === "floor" && !station) return overviewCamera(room,width,height,orbit);
@@ -724,8 +732,16 @@ function floorRoute(g,from,to,progress) {
 function draw(canvas, options, pose, location) {
   const g = renderer(canvas, pose);
   if (!g) return;
+  const stations=options.demo || options.equipmentFocus && options.view==="station" && location.station ? [location.station] : visibleStations(g,location,options.view);
+  if(options.threeGym)options.threeGym.render(options,pose,location.station,g.width,g.height,stations,
+    options.compositePress && options.threePress ? options.threePress.model : null);
+  if(options.demo && (options.threeGym || options.threePress)) {
+    g.ctx.clearRect(0,0,g.width,g.height);
+    for(let i=0;i<5;i++)floorShadow(g,location.station.x,location.station.z,1.02-i*.10,.90-i*.09,"rgba(28,48,42,.041)");
+    g.flush();
+    return g;
+  }
   studio(g,location.room);
-  const stations=options.equipmentFocus && options.view==="station" && location.station ? [location.station] : visibleStations(g,location,options.view);
   const next=stationsById.get(options.nextStationId);
   const previous=stationsById.get(options.fromStationId);
   const navigation=options.view==="floor" || options.view==="station" && options.restCue;
@@ -753,7 +769,7 @@ function draw(canvas, options, pose, location) {
     if (station === chest && options.threePress) {
       if (options.compositePress) {
         // Composite at the station's depth so nearer machines also win pointer hits.
-        g.ctx.drawImage(options.threePress.canvas,0,0,g.width,g.height);
+        if(!options.threeGym)g.ctx.drawImage(options.threePress.canvas,0,0,g.width,g.height);
         if(interactive) g.hits.push({hit:{kind:"machine",stationId:chest.id},contains(x,y) {
           const rect=canvas.getBoundingClientRect();
           return !!options.threePress.hit(x+rect.left,y+rect.top);
@@ -775,6 +791,10 @@ function draw(canvas, options, pose, location) {
           addOnActive:setup.trimIndex>0,plateIndex:setup.rowIndex,plateCount:setup.rows.length,pinMotion:options.adjustment});
       } else press(p,focused ? {...options,armPosition:position} : {view:"floor",highlight:station === location.station && options.highlight});
     } else {
+      // The live hit regions retain their established controls when a focused
+      // station is painted by WebGL. Measuring them requires projected faces.
+      const onGpu=!!options.threeGym;
+      if(onGpu){g.ctx.save();g.ctx.globalAlpha=0;}
       g.pick(interactive && "machine",undefined,station.id);
       if (station === location.station && options.view === "station" && (options.motion || configured)) {
         const painter=stationPainter(g,station,true);
@@ -783,6 +803,7 @@ function draw(canvas, options, pose, location) {
       } else modelAt(station).paint(g);
       g.flush();
       g.pick(null);
+      if(onGpu)g.ctx.restore();
     }
   }
   if (!matchMedia("(max-width:740px), (pointer:coarse) and (max-height:600px)").matches) {
@@ -805,6 +826,8 @@ function draw(canvas, options, pose, location) {
 let departingCamera;
 const limit = (value,min,max) => Math.min(max,Math.max(min,value));
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const directSelector = options => document.documentElement.dataset.version === "better" &&
+  (options.view === "stack" || options.equipmentFocus);
 
 export function gymScene(options = {}) {
   // Define lazily so model and logger tools can also be imported without a DOM.
@@ -814,7 +837,7 @@ export function gymScene(options = {}) {
         this.setAttribute("aria-hidden", "true");
         this.canvas ??= this.appendChild(document.createElement("canvas"));
         this.orbit ??= 0;
-        if (!this.pose && departingCamera && performance.now()-departingCamera.time < 450 &&
+        if (!this.pose && !directSelector(this.options) && !this.options.demo && departingCamera && performance.now()-departingCamera.time < 450 &&
             this.location.room.id === departingCamera.roomId && this.options.view !== departingCamera.view && !reducedMotion()) {
           this.tween = {from:departingCamera.pose, start:performance.now()};
         }
@@ -859,6 +882,7 @@ export function gymScene(options = {}) {
           if (Math.hypot(dx,dy)>7) drag.moved = true;
           if (!drag.moved) return;
           if (this.isScrollingStack) this.setRow(drag.row-dy / this.rowPixels);
+          else if(this.options.demo)this.orbit=drag.orbit+dx/this.clientWidth*Math.PI;
           else if (this.options.phase !== "active" && !reducedMotion()) this.orbit = limit(drag.orbit+dx/this.clientWidth*1.35,-.52,.52);
           this.redraw();
         });
@@ -882,7 +906,7 @@ export function gymScene(options = {}) {
         this.redraw();
       }
       get rowPixels() {
-        if(this.options.chestDock) return Math.min(this.clientWidth/.56*stackPitch(this.plateCount),this.clientHeight*.18,62);
+        if(this.options.chestDock) return Math.min(this.clientWidth/.38*stackPitch(this.plateCount),68);
         return Math.max(49,Math.min(69,this.clientHeight*.067)); }
       get isScrollingStack() {
         return this.options.view==="stack" || this.options.equipmentFocus && this.options.equipmentSetup?.rows?.length &&
@@ -971,7 +995,8 @@ export function gymScene(options = {}) {
         if(destinationChanged || oldNext!==this.options.nextStationId || oldFrom!==this.options.fromStationId || oldRest!==this.options.restCue) this.routeStart=performance.now();
         if (destinationChanged) {
           this.tween=null;
-          if (this.pose && !reducedMotion()) {
+          if (directSelector(this.options)) this.dataset.selectorPending = "true";
+          if (this.pose && !this.options.demo && !directSelector(this.options) && !reducedMotion()) {
             if (previous?.room === this.location.room) this.tween={from:this.pose,start:performance.now()};
             else if (this.clientWidth && this.clientHeight && this.options.view === "station") {
               const from=overviewCamera(this.location.room,this.clientWidth,this.clientHeight,0);
@@ -1029,16 +1054,20 @@ export function gymScene(options = {}) {
           let state=goal ? "active" : "ready";
           if (easing) state="moving";
           if (this.cueStart != null) {
-            const elapsed=limit((now-this.cueStart)/1100,0,1);
+            const elapsed=limit((now-this.cueStart)/(this.options.demo?2500:1400),0,1);
             if (still) {
               this.armPosition=1;
               state="preview";
             } else if (elapsed < 1) {
-              this.armPosition=Math.sin(Math.PI*elapsed)**2;
+              this.armPosition=["box-surface","takeoff-line"].includes(this.motion?.family) ? Math.min(1,elapsed/.80) : Math.sin(Math.PI*elapsed)**2;
               beltTravel=elapsed;
               state="moving";
               this.redraw();
             } else this.cueStart=null;
+          }
+          if(this.options.demo && this.cueStart==null) {
+            this.armPosition=this.options.demoPose ?? 0;
+            beltTravel=(this.options.demoPose ?? 0)*.33;
           }
           this.dataset.motionState=state;
           this.pinMotion=null;
@@ -1074,10 +1103,28 @@ export function gymScene(options = {}) {
           } else this.setupTween=null;
           const routeProgress=still ? 1 : limit((now-(this.routeStart ?? now))/660,0,1);
           if((this.options.view==="floor" || this.options.restCue) && this.options.nextStationId && routeProgress<1) this.redraw();
-          const floorPress=this.location.room.id===chest.room && (["floor","lobby"].includes(this.options.view) || this.location.station!==chest);
+          const floorPress=!this.options.demo && this.location.room.id===chest.room && (["floor","lobby"].includes(this.options.view) || this.location.station!==chest);
           this.compositePress=floorPress;
           const focusedPress=this.location.station===chest && ["station","stack"].includes(this.options.view) && (!setup || versaStack(setup));
           const wantsThree=document.documentElement.dataset.version==="better" && (floorPress || focusedPress);
+          const wantsGym=document.documentElement.dataset.version==="better" && !focusedPress;
+          if(wantsGym && !this.threeGym && !this.gymPending && !this.gymFailed) {
+            const path="./three-gym.js";
+            this.gymPending=true;
+            import(path).then(({gymRenderer})=>{
+              if(!this.isConnected)return;
+              this.threeGym=gymRenderer(this);
+              this.threeGym.canvas.addEventListener("webglcontextlost",event=>{
+                event.preventDefault();this.gymFailed=true;this.redraw();
+              },{signal:this.listeners.signal});
+              this.threeGym.canvas.addEventListener("webglcontextrestored",()=>{this.gymFailed=false;this.redraw();},{signal:this.listeners.signal});
+            }).catch(()=>{this.gymFailed=true;}).finally(()=>{this.gymPending=false;this.redraw();});
+          }
+          if(wantsGym && this.gymPending && !this.gymFailed)return;
+          let threeGym=!!(wantsGym && this.threeGym && !this.gymFailed);
+          if(this.threeGym){
+            this.threeGym.canvas.style.display=threeGym?"block":"none";
+          }
           if (wantsThree && !this.threePress && !this.threePending && !this.threeFailed) {
             const modulePath="./three-chest.js"; // Published in the Better offline shell.
             this.threePending=true;
@@ -1104,7 +1151,7 @@ export function gymScene(options = {}) {
               try {
                 this.threePress.canvas.style.display="block";
                 this.threePress.canvas.style.visibility=floorPress ? "hidden" : "visible";
-                const modelOptions=floorPress ? {view:"floor",...this.options.floorPress} :
+                const modelOptions=floorPress ? {view:"floor",...this.options.floorPress,geometryOnly:threeGym} :
                   {...this.options,adjustment,armPosition:this.armPosition,pinMotion:this.pinMotion};
                 this.threePress.render(modelOptions,
                   this.pose,chest,this.clientWidth,this.clientHeight);
@@ -1113,17 +1160,21 @@ export function gymScene(options = {}) {
             this.threePress.canvas.style.display=threePress ? "block" : "none";
             if(!threePress) this.threePress.decals.hidden=true;
           }
-          this.dataset.renderer=threePress ? "three" : "canvas";
-          this.projection=draw(this.canvas, {...this.options,compositePress:floorPress,threePress:threePress ? this.threePress : null,equipmentSetup:setup,adjustment,beltTravel,routeProgress,
-            inclinePct:adjustment?.inclinePct ?? setup?.inclinePct ?? this.options.inclinePct,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion}, this.pose,this.location);
+          this.dataset.renderer=threePress ? "three" : threeGym ? "three-gym" : "canvas";
+          const paintOptions={...this.options,compositePress:floorPress,threeGym:threeGym?this.threeGym:null,threePress:threePress ? this.threePress : null,equipmentSetup:setup,adjustment,beltTravel,routeProgress,
+            inclinePct:adjustment?.inclinePct ?? setup?.inclinePct ?? this.options.inclinePct,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion};
+          try{this.projection=draw(this.canvas,paintOptions,this.pose,this.location);}
+          catch(error){if(!threeGym)throw error;this.gymFailed=true;this.threeGym.canvas.style.display="none";this.redraw();return;}
+          delete this.dataset.selectorPending;
           this.dispatchEvent(new CustomEvent("gym-frame"));
         });
       }
       disconnectedCallback() {
-        if (this.pose) departingCamera={pose:this.pose,time:performance.now(),armPosition:this.armPosition,stationId:this.location.station?.id,view:this.options.view,roomId:this.location.room.id};
+        if (this.pose && !this.options.demo) departingCamera={pose:this.pose,time:performance.now(),armPosition:this.armPosition,stationId:this.location.station?.id,view:this.options.view,roomId:this.location.room.id};
         this.listeners?.abort();
         this.threePress?.dispose();
         this.threePress=null;
+        this.threeGym?.dispose();this.threeGym=null;
         this.observer?.disconnect();
         cancelAnimationFrame(this.frame);
         this.frame = 0;

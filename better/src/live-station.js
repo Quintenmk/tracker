@@ -1,5 +1,5 @@
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { isBetterEdition, t } from "./i18n.js";
 import { term } from "./terms.js";
 import { translatedInstruction } from "./exercise-zh.js";
 import { blockFields, countRange, effortName, exerciseName, targetText, setLine, testVenueChoices } from "./format.js";
@@ -9,6 +9,8 @@ import { stationForExercise } from "./gym-layout.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { equipmentMeasurement, equipmentSceneSetup } from "./equipment-selection.js";
 import { stationPreviousSets, stationReferenceControls } from "./station-references.js";
+import { previewExerciseButton, repTargetButton, stationDialog, weightTargetButton } from "./station-editors.js";
+import { setSessionTarget } from "./exercise-swaps.js";
 
 const fieldLabels = {
   speedKmh:["Speed (km/h)", "速度（公里/小时）"], inclinePct:["Incline (%)","坡度（%）"],
@@ -58,6 +60,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
   const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
   const result = entry.sets.find(item => item.plannedSetId === set.id);
   const phase = result ? "saved" : pending?.phase ?? "ready";
+  const floating = isBetterEdition() && !actions.compact;
   const panel = h("article", {className:"simple-exercise card logger-stack", "data-live-station":kind, "data-live-phase":phase},
     h("h2", {}, exerciseName(plan)), h("p", {className:"live-position"}, effortName(plan, set.ordinal, undefined, plan.setCount)));
   if (pending && pending.setId !== set.id) {
@@ -70,20 +73,40 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
   const setup = equipmentMeasurement(...context,selection);
   const target = plan.distanceM ?? plan.durationS ?? (kind === "hang" ? plan.target?.value : plan.reps && countRange(plan.reps));
   const targetUnit = plan.distanceM != null ? "m" : plan.durationS != null || kind === "hang" ? "s" : "reps";
-  if (phase === "ready" && target != null) {
+  const loadTarget = floating && plan.target && ["kg","lb"].includes(plan.target.unit) && kind !== "assisted";
+  if (floating && phase === "ready") {
+    panel.append(previewExerciseButton(context[1],{"data-live-action":"preview"}));
+  }
+  if (floating && phase === "ready" && targetUnit === "reps" && plan.reps && actions.setTargetReps) {
+    panel.append(repTargetButton(plan,set,actions));
+  } else if (phase === "ready" && target != null) {
     panel.append(h("p", {className:"live-target"}, h("span", {className:"muted"}, t("Target", "目标")),
       h("strong", {className:"target-number"}, target, " ", h("small", {}, term(targetUnit)))));
+  }
+  if (loadTarget && phase === "ready" && actions.setTargetWeight) panel.append(weightTargetButton(plan,set,actions,actions.preferredLoadUnit));
+  if (floating && phase === "ready" && setup?.supportsSecondStack) {
+    panel.append(h("p",{className:"live-selected-stacks"},[setup.value,setup.secondStack?.value].map((value,index) =>
+      t("Stack " + (index+1),"配重塔 " + (index+1)) + " · " +
+      (value == null ? t("Not selected","未选择") : value + " " + term(setup.unit))).join(" / ")));
   }
   panel.append(h("details", {className:"live-plan"}, h("summary", {}, t("Set details", "本组计划")),
     h("p", {}, targetText({...plan,setCount:1})),
     plan.instruction && h("p", {}, term(translatedInstruction(plan.instruction, plan.catalogId ?? plan.id, plan.name)))));
   const raw = pending?.fields ?? {};
-  const unit = pending?.unit ?? actions.preferredLoadUnit ?? "kg";
+  const defaultUnit = floating && plan.target?.value != null && ["lb","kg"].includes(plan.target.unit) ? plan.target.unit : actions.preferredLoadUnit;
+  const unit = pending?.unit ?? defaultUnit ?? "kg";
   const change = (event, options, refresh = true) => {
     const time = Date.now();
     return actions.update(draft => {
-      if (!changeLiveEffort(draft,plan.id,set.id,event,{unit,...options},time) && event === "save") {
+      const applied = changeLiveEffort(draft,plan.id,set.id,event,{unit,...options},time);
+      if (!applied && event === "save") {
         throw new RangeError(t("Check the set measurements and rep details before saving.","请检查本组测量值和每次动作详情，再保存。"));
+      }
+      if (applied && loadTarget && phase === "ready" && event === "equipment") {
+        const effort = draft.ui.liveEffort;
+        const selected = equipmentMeasurement(...context,effort.equipmentSelection);
+        if (selected?.value != null && !selected.supportsSecondStack)
+          setSessionTarget(draft,plan.id,set.id,{target:{value:selected.value,unit:selected.unit,basis:selected.basis ?? plan.target.basis}});
       }
     }, {refresh});
   };
@@ -165,7 +188,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     const equipment = renderEquipmentControl({stationId:station.id,exerciseId:context[1],selection,unit,
       onChange(value) {actions.previewEquipment?.(equipmentSceneSetup(...context,value)); change("equipment",{selection:value});}});
     if (equipment) panel.append(equipment);
-    if (keys.includes("load") && !setup?.supportsSecondStack && setup?.value == null) {
+    if (keys.includes("load") && !setup?.supportsSecondStack && setup?.value == null && !(loadTarget && phase === "ready")) {
       panel.append(h("div",{className:"field-grid"},field("load"),unitField()));
       if (plan.target?.basis === "per hand") panel.append(h("small", {className:"muted"},
         t("Enter the weight of one dumbbell.", "请输入单只哑铃的重量。")));
@@ -180,7 +203,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     const missingSettings = setupKeys.filter(key => (key === "assistanceKg" ? setup?.value : setup?.[key]) == null);
     if (missingSettings.length) panel.append(h("div",{className:"field-grid"},missingSettings.map(key => field(key))));
     if (phase === "ready") {
-      panel.append(button("start",kind === "treadmill" ? t("Start interval","开始间歇跑") :
+      panel.append(button("start",floating ? t("Start exercise","开始动作") : kind === "treadmill" ? t("Start interval","开始间歇跑") :
         kind === "hang" ? t("Start hold","开始悬垂") : t("Start set","开始本组"), () => submit("start"),true));
     } else {
       if (kind === "sided") {
@@ -248,13 +271,16 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
       () => navigation.next(next),true));
   }
   const options = h("div", {className:"station-option-menu"},
-    stationReferenceControls(context[1], actions),
-    (phase === "ready" || phase === "saved") && !plan.plannedName && button("manual",t("Edit sets","编辑各组"),navigation.manual),
-    session.snapshot.workout && actions.copyExercise && button("copy", t("Copy exercise for Claude", "复制这项训练给 Claude"),
+    !floating && stationReferenceControls(context[1], actions),
+    !floating && (phase === "ready" || phase === "saved") && !plan.plannedName && button("manual",t("Edit sets","编辑各组"),navigation.manual),
+    !floating && session.snapshot.workout && actions.copyExercise && button("copy", t("Copy exercise for Claude", "复制这项训练给 Claude"),
       () => actions.copyExercise(plan.id)),
     pending && button("discard",t("Discard unsaved effort","丢弃未保存的训练记录"),() => change("discard")));
   if (options.childElementCount) panel.append(options);
   const previous = stationPreviousSets(context[1], actions.previousExercise);
-  if (previous) panel.append(previous);
+  if (floating && previous && actions.previousExercise) {
+    const history = button("previous-sets", t("Last time","上次记录"), () => stationDialog(history,t("Last time","上次记录"),previous));
+    panel.append(history);
+  } else if (!floating && previous) panel.append(previous);
   return panel;
 }

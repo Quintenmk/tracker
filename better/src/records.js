@@ -3,7 +3,7 @@ import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./prog
 import { validateStoredWorkout } from "./workouts.js";
 import { CHEST_STACK_IDS, isChestPress, snapshotChestStack, validChestDrafts, validChestPin, validChestStack } from "./chest-press.js";
 import { validLiveEffort, validRecordedEquipment } from "./live-effort.js";
-import { validDraftVariations, validVariation, variationPlan } from "./exercise-swaps.js";
+import { validDraftVariations, validSessionTargets, validVariation, variationPlan } from "./exercise-swaps.js";
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
@@ -47,7 +47,7 @@ function range(value, check = count) {
 function setting(value, rules = VARIABLES) {
   const expected = rules.get(value.id);
   return expected && text(value.name) && value.name === expected.name && value.unit === expected.unit && value.basis === expected.basis
-    && optional(value.value, value.unit === "kg" ? number : positive) && value.value !== undefined
+    && optional(value.value, ["kg", "lb"].includes(value.unit) ? number : positive) && value.value !== undefined
     && optional(value.catalogKey, key => key === expected.key)
     && optional(value.step, positive)
     && optional(value.availableKg, list => Array.isArray(list) && list.every(number) && unique(list))
@@ -209,7 +209,11 @@ function namedSnapshotRules(snapshot, catalogue) {
     const source = catalogue.get(plan.catalogId);
     requireRecord(source.name === plan.name && (source.load ? plan.variableId === plan.id : plan.variableId == null)
       && optional(plan.catalogKey, key => key === source.key), "workout exercise reference");
-    if (source.load) rules.set(plan.id, {name: source.name, key: source.key, unit: source.load[0], basis: source.load[1]});
+    if (source.load) {
+      const unit = source.load[0] === "kg" && source.kind !== "assisted" && plan.target?.unit === "lb" ? "lb" : source.load[0];
+      if (plan.target?.unit === "lb") requireRecord(unit === "lb" && plan.target.basis === source.load[1], "workout target unit or basis");
+      rules.set(plan.id, {name: source.name, key: source.key, unit, basis: source.load[1]});
+    }
   }
   return rules;
 }
@@ -236,7 +240,7 @@ function validateSnapshot(snapshot, program, rules, catalogue, workout) {
     ? run.segments.length === 0 : run.segments.length > 0), "planned run IDs");
   records(snapshot.exercises, plan => text(plan.id) && text(plan.name) && text(plan.equipment) && ordinal(plan.setCount)
     && optional(plan.reps, range) && range(plan.restS) && optional(plan.variableId, id => ids.has(id))
-    && optional(plan.target, target => load(target, ["kg", "cm", "s"]))
+    && optional(plan.target, target => load(target, workout ? ["kg", "lb", "cm", "s"] : ["kg", "cm", "s"]))
     && optional(plan.instruction, string) && optional(plan.loadStepKg, positive)
     && optional(plan.chestStack, profile => validChestStack(profile, plan))
     && optional(plan.metrics, fields => Array.isArray(fields) && unique(fields)
@@ -339,6 +343,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
   requireRecord(validChestDrafts(session), "chest press station draft");
   requireRecord(validLiveEffort(session), "live station draft");
   requireRecord(validDraftVariations(session), "exercise variation choice");
+  requireRecord(validSessionTargets(session), "session target adjustment");
   records(session.editHistory, entry => ordinal(entry.revision) && timestamp(entry.editedAt)
     && optional(entry.reason, string) && Array.isArray(entry.changes) && entry.changes.length > 0
     && entry.changes.every(change => object(change) && text(change.path)), "historical edit audit");

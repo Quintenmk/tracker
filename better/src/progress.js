@@ -1,5 +1,8 @@
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { isBetterEdition, t } from "./i18n.js";
+import { MUSCLES, MUSCLE_PROFILES } from "./muscle-profiles.js";
+import { exerciseCatalog } from "./programs.js";
+import { variationPlan } from "./exercise-swaps.js";
 import { listTestResults, localDate } from "./model.js";
 import { term } from "./terms.js";
 import { equipmentProfile } from "./equipment-profiles.js";
@@ -106,7 +109,7 @@ function exerciseObservation(session, exercise, entry) {
     (set.chestPin && equipmentProfile("chest-press","chest-press",set.chestPin.profileId)?.model) ?? null));
   if (machines.size > 1) return {...row, issue:"Different equipment models in the session"};
   row.machine = machines.values().next().value;
-  return { ...row, ...metricsFor(exercise, performed) };
+  return { ...row, ...metricsFor(variationPlan(exercise,performed[0]?.actualCatalogId), performed) };
 }
 
 function intervalSpeed(session) {
@@ -273,7 +276,49 @@ function testsSection(tests, standard) {
     ] : h("p", { className: "muted" }, t("No tests recorded yet.", "暂未记录体能测试。")));
 }
 
-export function renderProgress(state) {
+const exercisesByName = new Map(exerciseCatalog({}).map(exercise => [exercise.name,exercise.id]));
+
+export function muscleSetCounts(sessions, today = localDate()) {
+  const groups = new Map();
+  for (const session of sessions) {
+    const age = dayIndex(today) - dayIndex(session.trainingDate);
+    if (session.status !== "finished" || age < 0 || age >= 7) continue;
+    for (const plan of session.snapshot.exercises) {
+      if (["cardio","fitness-test"].includes(plan.kind)) continue;
+      const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
+      for (const set of entry?.sets ?? []) {
+        if (!closed(set) || ![set.reps,set.holdS,set.sides?.left?.reps,set.sides?.right?.reps].some(value => value > 0)) continue;
+        const id = set.actualCatalogId ?? (set.exercise && set.exercise !== plan.name ? exercisesByName.get(set.exercise)
+          : plan.catalogId ?? plan.variableId ?? exercisesByName.get(plan.name));
+        const profile = MUSCLE_PROFILES[id];
+        if (!profile) continue;
+        const partial = set.stoppedEarly || set.sides && !(set.sides.left?.reps > 0 && set.sides.right?.reps > 0);
+        for (const muscle of profile.primary) {
+          const row = groups.get(muscle) ?? {muscle,sets:0,partial:0,sessions:new Map()};
+          if (partial) row.partial++;
+          else row.sets++;
+          row.sessions.set(session.id,session);
+          groups.set(muscle,row);
+        }
+      }
+    }
+  }
+  return [...groups.values()].sort((a,b) => b.sets-a.sets || b.partial-a.partial || a.muscle.localeCompare(b.muscle));
+}
+
+function muscleSection(state, openSession) {
+  const groups = muscleSetCounts(state.sessions);
+  return h("section",{className:"card"},h("h2",{},t("Sets by muscle group","各肌群训练组数")),
+    h("p",{className:"muted"},t("Last 7 days. Each strength set with recorded reps or hold time counts toward each primary muscle. Early stops and one-sided entries are listed as partial.",
+      "过去 7 天。按实际次数或保持时间，将力量训练组计入各主要肌群。提前结束或仅记录单侧的组单独列出。")),
+    groups.length ? groups.map(row => h("details",{},h("summary",{},t(...MUSCLES[row.muscle].name) + " · " +
+      t(row.sets+" sets",row.sets+" 组") + (row.partial ? t(" · "+row.partial+" partial"," · 部分完成 "+row.partial+" 组") : "")),
+      [...row.sessions.values()].map(session => h("button",{type:"button",onClick:() => openSession(session.id)},
+        session.trainingDate + " · #" + session.number + " · " + (session.snapshot.workout?.name ?? term(session.day))))))
+      : h("p",{},t("No mapped strength sets recorded in this period.","这段时间未记录有肌群资料的力量训练组。")));
+}
+
+export function renderProgress(state, openSession) {
   const { consistency, exercises, tests } = summarizeProgress(state);
   return h("div", {}, h("h1", {}, t("Progress", "训练进展")),
     h("section", { className: "card" }, h("h2", {}, t("Consistency", "训练规律")),
@@ -283,6 +328,7 @@ export function renderProgress(state) {
         t(`${consistency.last28Days} training days in the last 28 days`, `过去 28 天共训练 ${consistency.last28Days} 天`),
         t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
+    isBetterEdition() && muscleSection(state,openSession),
     exerciseSection(exercises),
     testsSection(tests, state.settings.selectedScoreStandard));
 }

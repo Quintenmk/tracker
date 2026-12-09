@@ -1,9 +1,11 @@
-const RELEASE = "de1958c215c7ed9e";
+const RELEASE = "494cf658a92edf72";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
 const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
-const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb",
+const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb", "./src/three-mannequin.js", "./src/three-gym.js", "./assets/gym/mannequin.glb",
+  "./src/session-targets.js", "./src/session-overview.js", "./src/coach-handoff.js", "./src/coach-plan.js",
+  "./src/demo-poses.js", "./src/exercise-demo.js", "./src/station-editors.js", "./src/muscle-catalogue.js",
   "./src/exercise-swaps.js", "./src/similar-workouts.js", "./src/muscle-profiles.js",
   "./src/station-references.js", "./src/chest-how-to.js",
   "./assets/chest/setup.webp", "./assets/chest/select.webp", "./assets/chest/seat.webp", "./assets/chest/pin-demo.webm",

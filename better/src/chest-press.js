@@ -57,7 +57,14 @@ export function chooseChestStack(state, exerciseId, id) {
       !(CHEST_STACK_IDS.includes(id) || id === "custom-step" && exercise.loadStepKg > 0)) return false;
   if (chestStackProfile(session, exercise).id !== id) {
     // A weight chosen against the old labels cannot move to the new stack implicitly.
-    for (const set of exercise.sets) if (session.ui?.chestPress) delete session.ui.chestPress[set.id];
+    for (const set of exercise.sets) {
+      const target = session.setTargets?.[set.id];
+      if (target && session.ui?.chestPress?.[set.id]?.pinRow != null) {
+        delete target.target;
+        if (!Object.keys(target).length) delete session.setTargets[set.id];
+      }
+      if (session.ui?.chestPress) delete session.ui.chestPress[set.id];
+    }
   }
   session.actual.exercises.find(item => item.exerciseId === exercise.id).chestStack = snapshotChestStack(exercise, id);
   if (id === "custom-step") delete state.settings.chestStackId;
@@ -131,6 +138,8 @@ export function chestSetState(session, exercise, set, preferredUnit = "kg") {
   }
   const working = session.ui?.chestPress?.[set.id];
   if (working) return {...working};
+  const target = session.setTargets?.[set.id]?.target ?? exercise.target;
+  if (target?.value != null && isUnit(target.unit)) return freshState(String(target.value), target.unit);
   // Only an explicitly logged load from this exercise can suggest a pin for the next set.
   const prior = sets.filter(item => item.ordinal < set.ordinal && item.exercise === exercise.name &&
     item.method === "entered" && ["completed", "modified"].includes(item.status) &&
@@ -210,10 +219,11 @@ export function saveChestSet(session, exercise, set) {
   const reps = chestRepValue(entry.reps);
   if (!canWrite(session, exercise, set) || entry.phase !== "confirm" || value == null || reps == null) return false;
   const load = {value, unit: entry.unit, basis: exercise.target?.basis ?? null};
-  const repsDiffer = exercise.reps && (reps < exercise.reps.min || reps > exercise.reps.max);
+  const original = session.snapshot.exercises.find(item => item.id === exercise.id);
+  const differs = plan => (plan.reps && (reps < plan.reps.min || reps > plan.reps.max)) || loadDiffers(load, plan.target);
   actualSets(session, exercise).push({
     plannedSetId: set.id, ordinal: set.ordinal, exercise: exercise.name, equipment: exercise.equipment,
-    status: repsDiffer || loadDiffers(load, exercise.target) ? "modified" : "completed",
+    status: differs(exercise) || differs(original) ? "modified" : "completed",
     method: "entered", reps, load,
     ...(entry.pinRow !== undefined ? {chestPin: {profileId: chestStackProfile(session, exercise).id,
       row: entry.pinRow, addOn: entry.addOn}} : {}),

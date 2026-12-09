@@ -1,5 +1,7 @@
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
+import { variationPlan } from "./exercise-swaps.js";
+import { applySessionTarget } from "./session-targets.js";
 
 const header = "Workout log from my tracker. Please review and advise.";
 const missing = "Not recorded";
@@ -515,7 +517,16 @@ export function setLine(ordinal, result, plan, entry, history, language = active
     `实际休息 ${seconds(result.restS, language)}`, language) : null;
   const addOn = result.chestPin?.addOn ? t("Fine weight engaged", "已加微调配重", language) : null;
   const stopped = result.stoppedEarly ? t("Stopped early", "提前结束", language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, plan, entry, language), recordedSetup(result,language), addOn, stopped, result.reason, method, rest, observed)}`;
+  return `${title} — ${parts(actualExercise, setMetrics(result, variationPlan(plan,result.actualCatalogId), entry, language), recordedSetup(result,language), addOn, stopped, result.reason, method, rest, observed)}`;
+}
+
+export function sessionTargetText(session, plan, slot, history, language = activeLanguage()) {
+  if (!slot) return "";
+  const choice = session.ui?.setVariations?.[slot.id] ?? session.setVariations?.[slot.id];
+  if (!session.setTargets?.[slot.id] && !choice) return "";
+  const adjusted = applySessionTarget(variationPlan(plan,choice),session.setTargets?.[slot.id]);
+  return t("Session target", "本次目标", language) + " — " + exerciseName(adjusted,language) + " · " +
+    targetText({...adjusted,setCount:1},language,{includeRest:history});
 }
 
 export function chestStackLine(entry, language = activeLanguage()) {
@@ -548,8 +559,9 @@ function exerciseBlocks(session, history, heading, language, selection = session
     const sets = new Map((entry.sets ?? []).map(set => [set.ordinal, set]));
     blocks.push(list([...ordinals].sort((a, b) => a - b).map(ordinal => {
       const observed = sets.get(ordinal);
-      return setLine(ordinal, observed, plan, entry, history, language,
-        observed?.plannedSetId ? recordedSamples(session.actual, observed.plannedSetId, history) : []);
+      return parts(setLine(ordinal, observed, plan, entry, history, language,
+        observed?.plannedSetId ? recordedSamples(session.actual, observed.plannedSetId, history) : []),
+        sessionTargetText(session,plan,plan.sets?.find(slot => slot.ordinal === ordinal),history,language));
     })));
   }
   return blocks;
@@ -666,7 +678,9 @@ function previousBlocks(session, language) {
         target,
         variableId: exercise.variableId ?? (set.sides?.left?.load || set.sides?.right?.load ? "sided-load" : null)
       };
-      return `${caption} ${setMetrics(set, plan, exercise, language)}`;
+      const performed = set.actualCatalogId ? variationPlan(exercise,set.actualCatalogId) : plan;
+      const swap = exercise.catalogId && set.actualCatalogId && set.exercise && set.exercise !== exercise.name ? term(set.exercise,language) + " · " : "";
+      return `${caption} ${swap}${setMetrics(set, performed, exercise, language)}`;
     });
     return `${exerciseName(exercise, language)} — ${parts(...sets)}`;
   });

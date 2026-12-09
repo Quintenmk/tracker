@@ -1,5 +1,6 @@
 import * as T from "./three.js";
 import { GLTFLoader } from "./chest-stack-asset.js";
+import { mannequin } from "./three-mannequin.js";
 
 // Load once from the bundled offline shell. Every station reuses this geometry.
 const selector = (await new GLTFLoader().loadAsync(new URL("../assets/chest/selector.glb", import.meta.url).href)).scene;
@@ -16,6 +17,8 @@ export function chestRenderer(host) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const ray = new T.Raycaster(), model = new T.Group(), frame = new T.Group();
   scene.add(model, new T.HemisphereLight(0xfff4da, 0x879995, 2));
+  const athlete=mannequin();
+  scene.add(athlete.group);
   model.add(frame);
   const light = new T.DirectionalLight(0xfff4dc, 2.8);
   light.position.set(-2,4,3);
@@ -198,6 +201,10 @@ export function chestRenderer(host) {
     arms.forEach(arm=>arm.rotation.x=position*.26);
     frame.visible=!detail;
     model.position.set(station.x,0,station.z);
+    const showAthlete=!floor && !detail && (options.demo || options.motionCue!=null);
+    athlete.render(showAthlete?options.exerciseId:null,position,options.beltTravel);
+    athlete.group.position.copy(model.position);
+    canvas.dataset.demonstrating=showAthlete?options.exerciseId:"";
     const [x,t,z,angle,distance,elevation,scale,fx,fy]=pose;
     camera.position.set(x+distance*Math.sin(angle),t+elevation,z+distance*Math.cos(angle));
     camera.lookAt(x,t,z); camera.aspect=width/height;
@@ -215,7 +222,8 @@ export function chestRenderer(host) {
       const screenHeight=height*.5*camera.projectionMatrix.elements[5]*pitch*.9/-center.z;
       plate.children[1].visible=decals.hidden && screenHeight>=8;
     });
-    renderer.render(scene,camera);
+    if(options.geometryOnly)model.updateMatrixWorld(true);
+    else renderer.render(scene,camera);
     if(!decals.hidden) plates.children.forEach((plate,i)=>placeDecal(plate,i,width,height,pitch));
   }
   function hit(x,y) {
@@ -257,7 +265,7 @@ export function chestRenderer(host) {
   }
   function dispose() {
     clearRows(); faceGeometry.dispose(); materials.forEach(m=>m.dispose()); box.dispose(); cylinder.dispose(); pad.dispose(); knob.dispose(); armTube.dispose();
-    renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); decals.remove();
+    athlete.dispose();renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); decals.remove();
   }
-  return {render,hit,screenPoint,dispose,canvas,decals};
+  return {render,hit,screenPoint,dispose,canvas,decals,model};
 }

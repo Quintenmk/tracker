@@ -369,6 +369,15 @@ body { background: #222929; }
 .floor-next .floor-choice { border-color:#ffbf69; background:#ffbf69; color:#272019; }
 .floor-list summary { color:#eee9dd; }
 .floor-list .floor-choice { margin:.25rem 0; }
+.floor-similar { margin:.15rem 0; }
+.floor-similar summary,.overview-exercise summary,.overview-slot summary { min-height:48px; padding:.75rem .25rem; cursor:pointer; }
+.floor-similar[open] { max-height:min(35dvh,18rem); overflow:auto; }
+.floor-similar .floor-choice { display:grid; justify-content:start; gap:.15rem; margin:.25rem 0;
+  background:#303733; color:#f8f6ec; border:1px solid #73796c; }
+.floor-similar .floor-choice::after { content:none; }
+.floor-similar small { color:#d5d9ce; }
+.overview-slot { border-top:1px solid var(--line); }
+.session-target-form { display:grid; gap:.5rem; padding:.25rem 0 .75rem; }
 .floor-review { background:transparent; color:#e7e5d9; border:0; font-size:.83rem; }
 .explore-link { background:transparent; color:var(--ink); }
 .gym-guide { width:min(360px,calc(100vw - 3rem)); scrollbar-width:thin; color-scheme:dark; }

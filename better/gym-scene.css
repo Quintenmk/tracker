@@ -32,6 +32,7 @@ tracker-gym-scene canvas {
   tracker-gym-scene, tracker-gym-scene:active { cursor: default; }
 }
 tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }
+tracker-gym-scene[data-selector-pending="true"] > :is(canvas,.chest-decals) { visibility:hidden !important; }
 
 .chest-decals {position:absolute;inset:0;pointer-events:none;overflow:hidden;}
 .chest-decals > div {
@@ -42,3 +43,16 @@ tracker-gym-scene[data-gym-view="stack"] { cursor: ns-resize; }
 .chest-decals span {text-align:right;padding-right:19%;}
 .chest-decals span:first-child {color:#ced3ce;}
 .chest-decals small {display:inline-block;width:1.55em;text-align:left;font-size:.73em;font-weight:500;}
+.exercise-demo {margin:.3rem 0 1rem;min-width:0;}
+.exercise-demo > tracker-gym-scene {
+  height:clamp(245px,44vh,370px);border-radius:.7rem;
+  background:radial-gradient(ellipse at 42% 42%,#cbdad1 0%,#a7b9b1 56%,#819790 100%);
+}
+.exercise-demo .demo-controls {display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.55rem;}
+.exercise-demo .demo-controls button {min-height:44px;min-width:0;}
+.exercise-demo figcaption {display:grid;gap:.3rem;margin-top:.6rem;font-size:.88rem;line-height:1.4;}
+.exercise-demo figcaption span {display:flex;align-items:baseline;gap:.42rem;}
+.demo-primary::before,.demo-support::before {content:"";flex:0 0 .72rem;height:.72rem;border-radius:50%;background:#e78247;}
+.demo-support::before {background:#5ab6a7;}
+.exercise-demo [hidden] {display:none!important;}
+@media(prefers-reduced-motion:reduce){.exercise-demo .demo-play{display:none;}}
