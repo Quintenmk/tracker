@@ -70,7 +70,12 @@ export function exercisePose(id, progress=0, cycle=0) {
       const rear=["rear-delt","cable-rear-delt","band-pull-apart"].includes(id);
       if(id==="db-fly") {bench();pose.prop="bells";}
       else if(id==="pec-fly"||id==="rear-delt") {sit();if(rear)facingAway();}
-      else stand(.53);
+      else if(id==="pec-cable" || id==="cable-rear-delt") {
+        const facing=id==="cable-rear-delt" ? -1 : 1;
+        if(facing===-1)facingAway();
+        hip(.87,facing*(facing===1?.45:.58));pose.lean=radians(facing===1?4:3);
+        pose.feet=pair(s=>[s*.16,.062,pose.hip[2]+s*.18]);
+      }else stand(.53);
       const angle=mix(76,8,rear?1-p:p)*Math.PI/180;
       hands(.08+.52*Math.sin(angle),-.045,.10+.45*Math.cos(angle));
       if(id==="band-pull-apart")pose.prop="band";

@@ -67,7 +67,13 @@ function cameraFor(view, width, height, count, row, orbit, {room,station}, motio
     const hang=options.demoFamily==="hang";
     const bench=["adjustable-bench","barbell-bench"].includes(station?.model);
     const subjectZ=station?.model==="dumbbells"?.46:0;
-    const angle=options.demoView==="side" ? Math.PI/2 : (bench ? 1.0 : .61)+(options.demoView==="rear" ? Math.PI : 0);
+    const cableFly=["pec-cable","cable-rear-delt"].includes(options.exerciseId);
+    const face=options.exerciseId==="cable-rear-delt" ? Math.PI : 0;
+    const angle=face+(options.demoView==="side" ? Math.PI/2 : (cableFly ? .21 : bench ? 1.0 : .61)+(options.demoView==="rear" ? Math.PI : 0));
+    if(cableFly) {
+      const side=options.demoView==="side";
+      return [x,1.15,z+.20,angle+orbit,6.6,.64,Math.min(width*(side?.40:.22),height*.35),.5,.51];
+    }
     return [x,low?.52:hang?1.25:bench?.77:.92,z+subjectZ,angle+orbit,5.4,.57,
       Math.min(width*.40,height*(low?.63:hang?.35:.44)),.5,.48];
   }

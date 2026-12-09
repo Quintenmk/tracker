@@ -238,6 +238,17 @@ const fitnessExercises = [
   ["fitness-pull-ups", "Strict pull-up test", "Pull-up bar", "pull-ups", ["strictReps"], "Count repetitions that start with straight arms, bring your chin above the bar and return to straight arms without kicking."],
 ];
 
+// Only these search names were selected from the cited English translations.
+// Chinese search terms are local additions. The catalogue IDs remain canonical.
+export const SEARCH_NAMES = {
+  "pec-cable": {record:323, translation:207, names:["Cable Cross-over"], zh:["龙门架夹胸","绳索夹胸"],
+    authors:"wger.de, tuckerm", license:"3.0"},
+  row: {record:81, translation:362, names:["One Arm DB Rows","One-Arm Dumbbell Row","Dumbbell Single-Arm Row"],
+    zh:["单臂哑铃划船"], authors:"sebk", license:"4.0"},
+  "fitness-long-jump": {record:2771, translation:5745, names:["Standing Broad Jump"], zh:["立定跳远"],
+    authors:"AlejandroOS", license:"4.0"}
+};
+
 const effortDefaults = {sets: 1, repsMin: null, repsMax: null, restMinS: 0, restMaxS: 0, weighted: false, load: null};
 const CATALOG = [
   ...builtInCatalog(),
@@ -251,14 +262,18 @@ const CATALOG = [
   ...fitnessExercises.map(([id, name, equipment, testKind, metrics, instruction, target]) => ({
     ...effortDefaults, id, name, equipment, testKind, metrics, instruction, kind: "fitness-test", category: "Fitness test", days: PROGRAM_DAYS, ...target,
   })),
-];
+].map(entry => {
+  const search = SEARCH_NAMES[entry.id];
+  return search ? {...entry, keywords:[...search.names,...search.zh]} : entry;
+});
 
 const catalogueText = value => value.toLowerCase().replaceAll("×", "x").replace(/[\s-]+/g, "");
 
 export function exerciseCatalog(state, search = "") {
   const query = catalogueText(search);
   return structuredClone([...CATALOG, ...(state.customExercises ?? [])].filter(exercise => !query
-    || [exercise.name, exercise.equipment, exercise.category ?? "", ...exercise.days].some(term => catalogueText(term).includes(query))));
+    || [exercise.name, exercise.equipment, exercise.category ?? "", ...exercise.days, ...(exercise.keywords ?? [])]
+      .some(term => catalogueText(term).includes(query))));
 }
 
 function nextId(prefix, rows) {

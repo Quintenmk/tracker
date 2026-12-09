@@ -45,7 +45,8 @@ export function exerciseDemo(exerciseId) {
        h("dl",{className:"demo-guidance"},
          h("dt",{},t("Setup","准备")), h("dd",{},t(...(profile.cues?.setup ?? profile.setup))),
          h("dt",{},t("Movement","动作")), h("dd",{},t(...(profile.cues?.movement ?? profile.difference))),
-         profile.cues?.return && [h("dt",{},t("Return","还原")),h("dd",{},t(...profile.cues.return))]),
+         profile.cues?.return && [h("dt",{},t(...(profile.cues.endLabel ?? ["Return","还原"]))),h("dd",{},t(...profile.cues.return))],
+         profile.cues?.record && [h("dt",{},t("What to record","如何记录")),h("dd",{},t(...profile.cues.record))]),
        h("span",{className:"demo-primary"},t("Primary","主要肌群")+" · "+muscleNames(profile.primary)),
        profile.secondary?.length>0 && h("span",{className:"demo-support"},t("Supporting","辅助肌群")+" · "+muscleNames(profile.secondary)),
        muscleEvidence(profile.sources)]

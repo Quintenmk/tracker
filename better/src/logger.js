@@ -5,7 +5,7 @@ import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipment
 import { equipmentSceneSetup } from "./equipment-selection.js";
 import { canSwapRemaining, effectiveExercise, setSessionTarget, swapRemaining, validVariation, variationPlan } from "./exercise-swaps.js";
 import { rankedAlternatives } from "./muscle-profiles.js";
-import { floorSwapDescription } from "./similar-workouts.js";
+import { floorAlternatives, floorSwapDescription } from "./similar-workouts.js";
 import { renderLiveStation } from "./live-station.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import {
@@ -1370,8 +1370,7 @@ export function renderLogger(session, actions) {
       const candidates = rankedAlternatives(liveExerciseId(item.nextPlan)).filter(({id}) =>
         id === originalId || validVariation(item.original,id));
       if (!candidates.length) return null;
-      return h("details",{className:"floor-similar"},h("summary",{},t("Similar exercises","相似动作")),
-        candidates.map(match => {
+      return floorAlternatives(candidates,actions.gymInventory,match => {
           const id = match.id;
           const replacement = variationPlan(item.original,id);
           const name = exerciseName(replacement);
@@ -1380,7 +1379,7 @@ export function renderLogger(session, actions) {
             onClick:() => actions.update(draft => {
               if (swapRemaining(draft,item.id,id)) draft.cursor = null;
             })},h("strong",{},name),floorSwapDescription(match, descriptionId, replacement.target?.basis));
-        }));
+        });
     };
     const shared = h("div", {className: "floor-shared", hidden: true});
     const roomIds = new Set(destinations.map(item => item.place.room));

@@ -696,7 +696,7 @@ export function historyHeadings(language = activeLanguage()) {
     exercises: t("### Exercises", "### 训练动作", language), actions: t("**Actions**", "**操作**", language) };
 }
 
-function formatSession(session, history, language) {
+function formatSession(session, history, language, {actions=true, comparison=true} = {}) {
   const { trainingDate, number, planVersion, actual } = session;
   const depth = history ? "###" : "##";
   const day = dayName(session, language);
@@ -732,15 +732,15 @@ function formatSession(session, history, language) {
     ...(samples.length ? [section("Workout measurements", "本次训练的测量数据"),
       list(samples.map(sample => sampleText(sample, language)))] : []),
     ...(!workout ? [section("Variables and recommendations", "训练设定和建议"), ...variableBlocks(session, language, history)] : []),
-    workout ? section("Previous session of the same workout", "上一次同一训练") :
-      section("Previous session of the same day type", "上一次同类训练"), ...previousBlocks(session, language)
+    ...(comparison ? [workout ? section("Previous session of the same workout", "上一次同一训练") :
+      section("Previous session of the same day type", "上一次同类训练"), ...previousBlocks(session, language)] : [])
   ];
-  if (history) blocks.push(`${markers.actions}${t(" · Edit session · Copy for Claude · Share", " · 编辑训练 · 复制给 Claude · 分享", language)}`);
+  if (history && actions) blocks.push(`${markers.actions}${t(" · Edit session · Copy for Claude · Share", " · 编辑训练 · 复制给 Claude · 分享", language)}`);
   return `${blocks.join("\n\n")}\n`;
 }
 
-export function formatClaude(session, language = activeLanguage()) {
-  return formatSession(session, false, language);
+export function formatClaude(session, language = activeLanguage(), options) {
+  return formatSession(session, false, language,options);
 }
 
 export function formatClaudeExercise(session, exerciseId, language = activeLanguage()) {
@@ -761,6 +761,6 @@ export function formatClaudeExercise(session, exerciseId, language = activeLangu
   ].join("\n\n") + "\n";
 }
 
-export function formatHistory(session, language = activeLanguage()) {
-  return formatSession(session, true, language);
+export function formatHistory(session, language = activeLanguage(), options) {
+  return formatSession(session, true, language,options);
 }

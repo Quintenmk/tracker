@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
-import { t } from "./i18n.js";
+import { isBetterEdition, t } from "./i18n.js";
 import { SCORE_ROWS } from "./model.js";
+import { SEARCH_NAMES } from "./programs.js";
 
 const headings = [
   ["Score", "分数"],
@@ -46,5 +47,14 @@ export function renderInformation() {
           h("tbody", {}, scoreStandardRows().map(([score, ...measurements]) =>
             h("tr", {}, h("th", { scope: "row" }, score), measurements.map(value => h("td", {}, value))))))),
       h("p", { className: "hint" }, t("The 1000 m speed is the equivalent average over 1 km. A dash marks a score without a listed pull-up threshold.",
-        "1000 米跑速度为跑完 1 公里的平均速度。破折号表示该分数没有对应的引体向上次数。"))));
+        "1000 米跑速度为跑完 1 公里的平均速度。破折号表示该分数没有对应的引体向上次数。"))),
+    isBetterEdition() && h("details", {className:"card"}, h("summary",{},t("Exercise search name credits","动作搜索别名来源")),
+      h("p",{},t("These English search names come from wger. Each group uses its source licence. The Chinese search terms were written for Tracker.",
+        "下列英文搜索别名来自 wger，各组沿用其来源许可。中文搜索词由 Tracker 编写。")),
+      h("ul",{},Object.values(SEARCH_NAMES).map(source => h("li",{},
+        source.names.join(", ") + " · " + source.authors + " · ",
+        h("a",{href:"https://wger.de/api/v2/exerciseinfo/"+source.record+"/",target:"_blank",rel:"noopener noreferrer"},
+          "wger #" + source.translation)," · ",
+        h("a",{href:"https://creativecommons.org/licenses/by-sa/"+source.license+"/",target:"_blank",rel:"noopener noreferrer"},
+          "CC BY-SA " + source.license))))));
 }

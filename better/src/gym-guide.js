@@ -32,7 +32,8 @@ export function renderGymGuide(state, location, navigate, preview, adjust) {
       list.replaceChildren(...room.stations.map(place => choice(place, label(place))));
       return;
     }
-    const matches = catalog.filter(item => [nameOf(item), item.name].some(name => normalize(name).includes(query)));
+    const matches = catalog.filter(item => [nameOf(item), item.name, ...(item.keywords ?? [])]
+      .some(name => normalize(name).includes(query)));
     list.replaceChildren(...matches.map(item => {
       const place = stations.get(item.id);
       return choice(place, nameOf(item), label(place), item.id);

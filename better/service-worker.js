@@ -1,9 +1,10 @@
-const RELEASE = "7c8b4b12fc948200";
+const RELEASE = "ba1471f341e49174";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
 const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
-const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb", "./src/three-mannequin.js", "./src/three-gym.js", "./assets/gym/mannequin.glb",
+const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb", "./src/three-mannequin.js", "./src/three-gym.js", "./assets/gym/mannequin.glb", "./src/three-crossover.js", "./assets/gym/cable-crossover.glb",
+  "./src/gym-inventory.js", "./src/workout-archive.js", "./src/training-calendar.js",
   "./src/session-targets.js", "./src/session-overview.js", "./src/coach-handoff.js", "./src/coach-plan.js",
   "./src/demo-poses.js", "./src/exercise-demo.js", "./src/station-editors.js", "./src/muscle-catalogue.js",
   "./src/exercise-swaps.js", "./src/similar-workouts.js", "./src/muscle-profiles.js",
@@ -40,10 +41,19 @@ async function preservePreviousShell(cache) {
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(APP_SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: "reload" })));
-    const previous = await Promise.all((await olderCaches()).map(usesNewUpdateFlow));
-    const upgrade = Boolean(self.registration.active) && !previous.some(Boolean);
-    await cache.put(UPDATE_FLOW, new Response(upgrade ? "upgrade" : "ready"));
+    const alreadyReady = await cache.match(UPDATE_FLOW);
+    let upgrade;
+    try {
+      await cache.addAll(APP_SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: "reload" })));
+      const previous = await Promise.all((await olderCaches()).map(usesNewUpdateFlow));
+      upgrade = Boolean(self.registration.active) && !previous.some(Boolean);
+      await cache.put(UPDATE_FLOW, new Response(upgrade ? "upgrade" : "ready"));
+    } catch (error) {
+      // addAll is atomic. The readiness marker can still fail after those
+      // bytes land, leaving an unusable release taking up device storage.
+      if (!alreadyReady) await caches.delete(CACHE);
+      throw error;
+    }
     // Older pages can keep editing. Their next navigation receives the new shell.
     if (upgrade) await self.skipWaiting();
   })());

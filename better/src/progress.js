@@ -5,8 +5,9 @@ import { exerciseCatalog } from "./programs.js";
 import { variationPlan } from "./exercise-swaps.js";
 import { listTestResults, localDate } from "./model.js";
 import { term } from "./terms.js";
-import { equipmentProfile } from "./equipment-profiles.js";
-import { isDualCableSetup } from "./equipment-selection.js";
+import { equipmentProfile, equipmentProfiles } from "./equipment-profiles.js";
+import { stationForExercise } from "./gym-layout.js";
+import { isDualCableSetup, supportsSecondStack } from "./equipment-selection.js";
 
 const DAY_MS = 86400000;
 const closed = set => set?.status === "completed" || set?.status === "modified";
@@ -304,6 +305,80 @@ function testsSection(tests, standard) {
 
 const exercisesByName = new Map(exerciseCatalog({}).map(exercise => [exercise.name,exercise.id]));
 
+export function bestComparableSets(state, today = localDate()) {
+  const catalogue = exerciseCatalog(state);
+  const byId = new Map(catalogue.map(item => [item.id,item]));
+  const byName = new Map(catalogue.map(item => [item.name,item]));
+  const groups = new Map();
+  for (const session of state.sessions) {
+    if (session.status !== "finished" || session.trainingDate > today) continue;
+    const entries = new Map(session.actual.exercises.map(entry => [entry.exerciseId,entry]));
+    for (const plan of session.snapshot.exercises) {
+      for (const set of entries.get(plan.id)?.sets ?? []) {
+        if (!closed(set) || set.stoppedEarly || set.formBreakFlag || set.valid === false) continue;
+        const name = set.exercise ?? plan.name;
+        const movement = set.actualCatalogId ? byId.get(set.actualCatalogId) :
+          name !== plan.name ? byName.get(name) : byId.get(plan.catalogId ?? plan.variableId) ?? byName.get(name);
+        if (!movement || movement.name !== name || (plan.catalogKey && !set.actualCatalogId && movement.key !== plan.catalogKey) ||
+            movement.load?.[0] !== "kg" || movement.load[1] === "assistance") continue;
+        const machineLoad = ["machine setting","cable stack"].includes(movement.load[1]);
+        let model, profile, expectedBasis = movement.load[1];
+        if (machineLoad) {
+          const station = stationForExercise(movement.id);
+          const id = set.equipmentSelection?.profileId ?? set.chestPin?.profileId;
+          const profiles = equipmentProfiles(station.id,movement.id) ?? [];
+          profile = id ? profiles.find(p=>p.id === id) : profiles.find(p=>p.model === set.equipmentModel);
+          if (!profile || ["manual","reference"].includes(profile.id) ||
+            (set.equipmentModel && profile.model !== set.equipmentModel)) continue;
+          model = profile.model;
+          expectedBasis = profile.basis;
+        }
+        let efforts;
+        if (supportsSecondStack(profile,movement.id)) {
+          const {value,unit,secondStack} = set.equipmentSelection ?? {};
+          if (!secondStack || value !== secondStack.value) continue;
+          expectedBasis = "per stack";
+          efforts = [{reps:set.reps,load:{value,unit,basis:expectedBasis}}];
+        } else if (movement.kind === "sided") {
+          efforts = ["left","right"].map(side => ({...set.sides?.[side],side}));
+        } else efforts = [set];
+        if (efforts.some(e => !Number.isInteger(e.reps) || e.reps <= 0 || !measured(e.load?.value) ||
+          !["kg","lb"].includes(e.load.unit) || e.load.basis !== expectedBasis || (e.status && !closed(e)))) continue;
+        for (const {reps,load,side} of efforts) {
+          const {unit,basis,value} = load;
+          const key = JSON.stringify([movement.key ?? movement.id,reps,unit,basis,model,side]);
+          const source = {sessionId:session.id,exerciseId:plan.id,ordinal:set.ordinal,number:session.number,date:session.trainingDate};
+          const best = groups.get(key);
+          if (!best || value > best.value) groups.set(key,{name,reps,unit,basis,model,side,value,sources:[source]});
+          else if (value === best.value) best.sources.push(source);
+        }
+      }
+    }
+  }
+  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name) || a.reps-b.reps);
+}
+
+function bestSetSection(state, openSession) {
+  const records = bestComparableSets(state);
+  const names = [...new Set(records.map(record=>record.name))];
+  const output = h("div",{});
+  function display(name) {
+    output.replaceChildren(...records.filter(row => row.name === name).map(row => {
+      const side = row.side === "left" ? t("Left","左侧") : row.side === "right" ? t("Right","右侧") : null;
+      return h("details",{},h("summary",{},[t(row.reps+" reps",row.reps+" 次"),formatValue(row.value,row.unit,row.basis),
+        side,row.model,row.sources.length > 1 && t(row.sources.length+" tied sets",row.sources.length+" 组并列")].filter(Boolean).join(" · ")),
+        row.sources.map(source=>h("button",{type:"button",onClick:()=>openSession(source.sessionId,source.exerciseId,source.ordinal)},
+          [source.date,"#"+source.number,t("Set "+source.ordinal,"第 "+source.ordinal+" 组")].join(" · "))));
+    }));
+  }
+  if (names.length) display(names[0]);
+  return h("section",{className:"card","data-best-sets":""},h("h2",{},t("Best comparable sets","可比较的最佳训练组")),
+    h("p",{className:"muted"},t("Highest recorded load for the same movement, reps, unit and load basis. A changed weight or exercise counts when its reps and load were recorded. Early stops and incomplete sets are excluded. Machine comparisons use the same known model, dual cables use equal stack settings, and left and right are separate.",
+      "比较相同动作、次数、单位和重量基准下的最高实测重量。更换重量或动作后，已记录次数和重量的组也计入。提前结束或数据不完整的组除外。器械按相同已知型号比较，双塔仅比较两侧配重相同的记录，左右侧分别比较。")),
+    names.length ? h("label",{className:"field"},t("Compare sets for","选择比较动作"),h("select",{onChange:e=>display(e.target.value)},
+      names.map(name=>h("option",{value:name},term(name))))) : h("p",{},t("No comparable sets recorded yet.","尚无可比较的训练组。")),output);
+}
+
 export function muscleSetCounts(sessions, today = localDate()) {
   const groups = new Map();
   for (const session of sessions) {
@@ -355,6 +430,7 @@ export function renderProgress(state, openSession) {
         t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
     isBetterEdition() && muscleSection(state,openSession),
+    isBetterEdition() && bestSetSection(state,openSession),
     exerciseSection(exercises,isBetterEdition() ? openSession : undefined),
     testsSection(tests, state.settings.selectedScoreStandard));
 }

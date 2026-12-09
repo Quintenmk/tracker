@@ -168,6 +168,129 @@ export const equipmentGroups = {
   cardio: ["Cardio equipment", "有氧器械"], outdoors: ["Track or outdoors", "跑道或户外"], wheel: ["Ab wheel", "健腹轮"]
 };
 
+// Each technique reference identifies the variation it covers. Muscle-role
+// evidence above stays attached when these offline instructions are added.
+const techniqueSources = {
+  standingFly: {
+    title: ["NASM · Cable crossover, steps 1–4", "NASM · 绳索夹胸，步骤 1–4"],
+    url: "https://www.nasm.org/resource-center/exercise-library/cable-crossover",
+    finding: ["This variation uses pulleys near shoulder height. The hands sweep toward the chest midline and return along the same arc.",
+      "此变化采用接近肩高的滑轮。双手沿弧线向胸前中线合拢，再沿原路打开。"]
+  },
+  dualPulley: {
+    title: ["Matrix · Aura adjustable cable crossover, G3-MS20", "Matrix · Aura 可调式龙门架，G3-MS20"],
+    url: "https://images-direct.jhtassets.com/0aa6bf97d759139d7d38d5c7f15d5ab1a178b2f0/original/named/AuraAdjustableCableCrossover%2B384%2Beng%2Bus%2BProductSellSheet.pdf#page=1",
+    finding: ["The G3-MS20 has two adjustable pulleys and two weight stacks. Each stack has its own selected setting.",
+      "G3-MS20 有两组可调滑轮和两座配重塔。每座塔的选定刻度相互独立。"]
+  },
+  assistedPad: {
+    title: ["Matrix · Aura dip/chin assist, setup and movements", "Matrix · Aura 辅助双杠／引体向上机的调节与动作示范"],
+    url: "https://www.youtube.com/watch?v=q5wPdEZfcoQ",
+    finding: ["The selected stack assists the athlete through the knee pad. Matrix uses the side steps for access and the overhead handles for the pull-up.",
+      "选定的配重通过跪垫提供助力。Matrix 的示范采用侧面踏板上下器械，并握住上方把手完成引体。"]
+  },
+  supportedRow: {
+    title: ["ACE · Single-arm row, steps 1–3", "美国运动委员会（ACE）· 单臂划船，步骤 1–3"],
+    url: "https://www.acefitness.org/resources/everyone/exercise-library/126/single-arm-row/",
+    finding: ["The opposite hand and knee support the torso on a bench. The rowing elbow stays near the ribs while the torso holds its position.",
+      "对侧手和膝盖支撑在凳上。划船侧的肘部靠近肋部，躯干保持稳定。"]
+  },
+  barHang: {
+    title: ["Healthline · How to perform a dead hang", "Healthline · 直臂悬垂的做法"],
+    url: "https://www.healthline.com/health/fitness-exercise/dead-hang",
+    finding: ["A stable step lets the athlete take and release an overhead grip with feet supported. During the hang the arms remain straight.",
+      "借助稳固的踏台，可在双脚有支撑时握住或松开头顶的横杆。悬垂过程中手臂保持伸直。"]
+  },
+  intervalConsole: {
+    title: ["Matrix · T5x treadmill console and controls, p. 5", "Matrix · T5x 跑步机面板与控制键，第 5 页"],
+    url: "https://images.jhtassets.com/f698058813462e85ad7f4910622ebcb51d23c94e/#page=5",
+    finding: ["The console displays workout measurements and has separate controls for speed, incline and stopping. Tracker records the readings the athlete enters.",
+      "面板显示训练测量值，速度、坡度和停止各有独立的控制键。Tracker 记录使用者实际输入的读数。"]
+  },
+  standingJump: {
+    title: ["Council of Europe · Eurofit Handbook, standing broad jump (test 4)", "欧洲委员会 · Eurofit 手册，立定跳远（第 4 项）"],
+    url: "https://rm.coe.int/09000016809b5a02#search=standing%20broad%20jump",
+    finding: ["The handbook describes take-off behind a line and a two-foot landing. On a balanced landing the test leader measures to the nearer heel. Tracker retains each attempt separately.",
+      "手册说明从起跳线后起跳、双脚落地。站稳后，测试者量至较近的脚跟。Tracker 会逐次保存成绩。"]
+  }
+};
+
+const intervalGuide = {
+  sources:["intervalConsole"],
+  setup:["Find the speed, incline and stop controls. Check the console’s distance units and note the reading where this interval begins.",
+    "找到速度、坡度和停止键。核对面板的距离单位，并记下本趟开始时的读数。"],
+  movement:["Run at the chosen pace. On a kilometre display, 0.40 km from the start reading marks a 400 m effort. Keep the recovery separate.",
+    "按选定配速跑。若面板以公里显示，起始读数增加 0.40 公里即为 400 米。恢复段单独计算。"],
+  endLabel:["Recovery","恢复"],
+  return:["Reduce the belt speed for recovery or stop it at the end. Note the reading at the end of the work interval.",
+    "恢复时调低跑带速度，或在结束时停机。记下本趟快跑结束时的读数。"],
+  record:["Enter this interval’s measured distance and time. If you stopped early, enter the distance reached. Leave an unknown reading blank.",
+    "输入本趟实测距离和用时。提前停止时记录已跑的距离，未知读数留空。"]
+};
+
+const techniqueGuides = {
+  "pec-cable": {
+    sources:["standingFly","dualPulley"],
+    setup:["Set both pulleys near shoulder height. Hold one handle from each tower and stand centered a little ahead of them.",
+      "将两侧滑轮调至接近肩高。双手各握一侧把手，站在两座塔之间稍靠前的位置。"],
+    movement:["Keep a slight bend in each elbow and arc both handles together in front of your chest.",
+      "双肘保持微弯，让两个把手沿弧线在胸前靠拢。"],
+    return:["Let the handles travel apart along the same arc, controlling each side until your arms open.",
+      "控制两侧把手沿原来的弧线分开，直到双臂打开。"],
+    record:["For a two-stack setup, enter the printed setting on each tower separately. Leave a tower blank if you did not read it.",
+      "使用双塔时，分别输入两座塔各自的刻度。没有读到的一侧留空。"]
+  },
+  "pull-up-assistance": {
+    sources:["assistedPad"],
+    setup:["Choose the assistance setting. Use the steps to reach the handles and bring one knee at a time onto the support pad.",
+      "选好助力刻度，借助踏板握住上方把手，再依次将双膝放上跪垫。"],
+    movement:["Pull your elbows down as you lift yourself toward the handles. The pad rises with your knees.",
+      "肘部下拉，将身体向把手拉起。跪垫随双膝上升。"],
+    return:["Lower under control until your arms extend. Keep hold of the handles as you return to the steps.",
+      "控制身体下降，直到手臂伸直。回到踏板时继续握住把手。"],
+    record:["Enter the assistance and completed reps. A larger stack setting gives more help on this machine.",
+      "记录助力重量和实际次数。此器械的配重刻度越大，提供的助力越大。"]
+  },
+  row: {
+    sources:["supportedRow"],
+    setup:["Place one hand and the same-side knee on a flat bench. Hold the dumbbell below the opposite shoulder and keep your back level.",
+      "将同侧手掌和膝盖支撑在平凳上，另一侧手握哑铃垂在肩下，保持背部平稳。"],
+    movement:["Draw the working elbow back close to your ribs while your chest stays facing the floor.",
+      "保持胸口朝向地面，工作侧手肘贴近肋部向后拉。"],
+    return:["Lower the dumbbell until the arm extends. Switch the supporting hand and knee for the other side.",
+      "控制哑铃下降至手臂伸展，换边时交换支撑的手和膝盖。"],
+    record:["Record each arm’s reps and dumbbell load, including when the two sides differ.",
+      "分别记录左右臂的次数和哑铃重量，两侧不同时保留各自的数值。"]
+  },
+  "dead-hang": {
+    sources:["barHang"],
+    setup:["Use a stable step to reach the bar. Take an overhand grip while your feet are still supported.",
+      "借助稳固踏台够到横杆，双脚仍有支撑时正握横杆。"],
+    movement:["Lift your feet clear and hold still with straight arms. Time the unsupported hold.",
+      "双脚离开踏台，伸直双臂并保持静止，记录双脚离开支撑后的悬垂时间。"],
+    endLabel:["Finish","结束"],
+    return:["Set your feet back on the step before releasing your grip.",
+      "先将双脚踩回踏台，再松开双手。"],
+    record:["Enter the seconds you held on this set, including a shorter attempt.",
+      "输入本组实际悬垂的秒数，提前结束也记录实际时长。"]
+  },
+  "treadmill-400m": intervalGuide,
+  "treadmill-3x400m": intervalGuide,
+  "treadmill-4x400m": intervalGuide,
+  "fitness-long-jump": {
+    sources:["standingJump"],
+    setup:["Mark a take-off line on a level, nonslip surface. Stand with both toes behind it.",
+      "在平整防滑的地面上标出起跳线，双脚脚尖站在线后。"],
+    movement:["Bend your knees and swing your arms as you push off with both feet.",
+      "屈膝并摆臂，双脚同时蹬地起跳。"],
+    endLabel:["Landing","落地"],
+    return:["Land on both feet and hold your balance so the landing point can be measured.",
+      "双脚落地后站稳，让测试者可以测量落地点。"],
+    record:["For a balanced landing, measure from the take-off line to the nearer heel in centimetres. Record each attempt separately.",
+      "站稳后，从起跳线量到离线较近的脚跟，以厘米记录。每次尝试单独填写。"]
+  }
+};
+
 function equipmentGroup(entry) {
   if (entry.category === "Cardio" || entry.category === "Fitness test" && !entry.equipment.includes("bar")) {
     return /track|outdoor|bicycle/i.test(entry.equipment) ? "outdoors" : "cardio";
@@ -214,5 +337,10 @@ export function buildCatalogueProfiles() {
   for (const [id, primary, secondary, en, zh, url, noteEn, noteZh] of otherSources) {
     add(id, primary, secondary, url, [en, zh], [noteEn, noteZh]);
   }
-  return {profiles, evidence};
+  for (const [id, guide] of Object.entries(techniqueGuides)) {
+    const {sources, ...cues} = guide;
+    profiles[id].cues = cues;
+    profiles[id].sources.push(...sources);
+  }
+  return {profiles, evidence:{...evidence,...techniqueSources}};
 }

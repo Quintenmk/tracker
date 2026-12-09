@@ -94,7 +94,7 @@ export function mannequin() {
   }
   const contacts={hands:[],feet:[]};
   let lastId;
-  function render(id,amount,cycle=0) {
+  function render(id,amount,cycle=0,grips) {
     const pose=exercisePose(id,amount,cycle);group.visible=!!pose;
     if(!pose)return;
     const profile=MUSCLE_PROFILES[id];
@@ -118,9 +118,12 @@ export function mannequin() {
     sideNames.forEach((label,i)=>{
       const s=i?1:-1;
       const shoulder=waist.clone().addScaledVector(spine,.443).add(v(s*.184,0,0));
-      const target=v(...pose.hands[i]);
+      const target=grips ? grips[i].clone().applyAxisAngle(axis,-pose.yaw) : v(...pose.hands[i]);
       const pole=pose.elbows?v(...pose.elbows[i]):shoulder.clone().add(v(s*.28,-.35,-.18));
-      const [elbow,palm]=limb(shoulder,target,pole,.30,.265);
+      // An authored grip marks the palm centre. Solve to that point and put
+      // the wrist back along the forearm, so both hands retain contact.
+      const [elbow,tip]=limb(shoulder,target,pole,.30,grips ? .265*1.09 : .265);
+      const palm=grips ? elbow.clone().lerp(tip,1/1.09) : tip;
       bone("Arm"+label,shoulder,elbow);bone("Forearm"+label,elbow,palm);
       parts["Hand"+label].position.copy(palm);parts["Hand"+label].quaternion.copy(parts["Forearm"+label].quaternion);
       hands.push(palm.clone().lerp(elbow,-.09));

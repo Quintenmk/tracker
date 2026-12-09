@@ -151,7 +151,7 @@ export function renderHistorySets(session) {
         h("p", {className: "muted"}, targetText(plan)),
         stack && h("p", {className: "muted"}, stack),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>
-          h("div", {className: "history-set-row"},
+          h("div", {className: "history-set-row","data-history-set":ordinal,tabIndex:-1},
             h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
               slot ? targetText({...plan, setCount: 1}) : isMeasuredBlock(plan) ? t("Extra result", "额外结果") : t("Extra set", "额外组")),
             sessionTargetText(session,plan,slot,true) && h("div", {}, sessionTargetText(session,plan,slot,true)),

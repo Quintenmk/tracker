@@ -256,7 +256,21 @@ export function removePausedSession(state, id) {
   const paused = state.pausedDrafts ?? [];
   const index = paused.findIndex(draft => draft.id === id);
   if (index < 0) return false;
+  releaseCalendarSlot(state,paused[index]);
   paused.splice(index, 1);
+  return true;
+}
+
+function releaseCalendarSlot(state, session) {
+  if (!session.transferId) return;
+  const slot = state.calendarSlots?.find(item => item.sessionTransferId === session.transferId);
+  if (slot) delete slot.sessionTransferId;
+}
+
+export function discardActiveSession(state, id, transferId) {
+  if (!state.draft || state.draft.id !== id || state.draft.transferId !== transferId) return false;
+  releaseCalendarSlot(state,state.draft);
+  state.draft = null;
   return true;
 }
 

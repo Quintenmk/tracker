@@ -15,6 +15,7 @@ export function gymRenderer(host) {
   const key=new T.DirectionalLight(0xfff5dc,2);key.position.set(-2,4,3);
   const rim=new T.DirectionalLight(0xccf3f5,1.1);rim.position.set(1,2,-3);scene.add(key,rim);
   const actor=mannequin();model.add(actor.group);
+  let crossover, crossoverRequested=false, disposed=false;
   const material=new T.MeshStandardMaterial({roughness:.46,metalness:.28});
   const triangleMaterial=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.61,metalness:.17});
   const block=new T.InstancedMesh(stationBlock,material,1400),tube=new T.InstancedMesh(stationTube,material,1800);
@@ -86,14 +87,28 @@ export function gymRenderer(host) {
   function render(options,pose,station,width,height,stations,chestModel) {
     const {armPosition:amount=0,beltTravel=0}=options;
     const showActor=!options.equipmentFocus && options.exerciseId && (options.demo || options.motionCue!=null);
+    const useCrossover=options.demo && station?.id==="cable" && ["pec-cable","cable-rear-delt"].includes(options.exerciseId);
+    if(useCrossover && !crossoverRequested) {
+      crossoverRequested=true;
+      import("./three-crossover.js").then(({crossoverPreview})=>{
+        if(disposed)return;
+        crossover=crossoverPreview();model.add(crossover.group);
+        previous=undefined;host.redraw();
+      }).catch(()=>{ /* The procedural preview remains available. */ });
+    }
+    if(crossover)crossover.group.visible=Boolean(useCrossover);
+    const authored=Boolean(useCrossover && crossover);
     const signature=JSON.stringify([stations.map(s=>s.id),station?.id,options.exerciseId,options.motion?.family,amount,beltTravel,
-      options.equipmentSetup,options.equipmentFocus,options.adjustment,options.inclinePct,options.effortLabel,Boolean(showActor)]);
+      options.equipmentSetup,options.equipmentFocus,options.adjustment,options.inclinePct,options.effortLabel,Boolean(showActor),authored]);
     if(signature!==previous) {
       previous=signature;tube.count=0;block.count=0;vertex=0;labelIndex=0;
-      actor.render(showActor?options.exerciseId:null,amount,beltTravel);
+      const grips=authored ? crossover.sample(options.exerciseId,amount) : null;
+      actor.render(showActor?options.exerciseId:null,amount,beltTravel,grips);
       if(station)actor.group.position.set(station.x,0,station.z);
+      if(authored)crossover.group.position.copy(actor.group.position);
       for (const place of stations) {
         if(place.id==="chest-press" && chestModel)continue;
+        if(place===station && authored)continue;
         const focused=options.view==="station" && place===station;
         offset.set(place.x,0,place.z);
         drawGymEquipment(painter,place.model,focused?{...options,amount,demonstrating:showActor,contacts:actor.contacts}:{});
@@ -115,8 +130,11 @@ export function gymRenderer(host) {
     if(parent)scene.add(chestModel);
     try {renderer.render(scene,camera);} finally {if(parent)parent.add(chestModel);}
     canvas.dataset.demonstrating=actor.group.visible?options.exerciseId:"";
+    if(authored)canvas.dataset.authoredClip=options.exerciseId;
+    else delete canvas.dataset.authoredClip;
   }
   return {canvas,render,dispose(){
+    disposed=true;crossover?.dispose();
     actor.dispose();block.dispose();tube.dispose();triangles.dispose();material.dispose();triangleMaterial.dispose();
     lettering.forEach(({map,mat})=>{map.dispose();mat.dispose();});
     renderer.dispose();renderer.forceContextLoss();canvas.remove();

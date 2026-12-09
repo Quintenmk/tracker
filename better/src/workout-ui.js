@@ -177,7 +177,7 @@ function cataloguePicker(catalogue, { save, refresh }) {
       filter.classList.toggle("selected", selected);
     }
     custom.hidden = category === "Cardio" || category === "Fitness test";
-    const normalize = value => value.normalize("NFKC").toLocaleLowerCase().replace(/\s*[×x]\s*(?=\d)/gu, "x");
+    const normalize = value => value.normalize("NFKC").toLocaleLowerCase().replace(/[-‐‑]/gu," ").replace(/\s*[×x]\s*(?=\d)/gu, "x");
     const words = normalize(query).trim().split(/\s+/u).filter(Boolean);
     if (!category && !words.length) {
       results.replaceChildren();

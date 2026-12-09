@@ -1,6 +1,7 @@
 import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 import { validateStoredWorkout } from "./workouts.js";
+import { validGymInventory } from "./gym-inventory.js";
 import { CHEST_STACK_IDS, isChestPress, snapshotChestStack, validChestDrafts, validChestPin, validChestStack } from "./chest-press.js";
 import { validLiveEffort, validRecordedEquipment } from "./live-effort.js";
 import { validDraftVariations, validSessionTargets, validVariation, variationPlan } from "./exercise-swaps.js";
@@ -435,6 +436,7 @@ function validateState(state) {
     && ["flat-bench", "chest-press"].includes(state.settings.variants.chest)
     && ["back-squat", "goblet-squat"].includes(state.settings.variants.squat), "plan settings");
   settings(state.settings.variables);
+  requireRecord(state.gymInventory === undefined || validGymInventory(state.gymInventory),"gym inventory");
   const {programs, rules, catalogue} = programRules(state);
   const named = state.workouts ?? [];
   const entries = [...catalogue.values()];
@@ -456,6 +458,26 @@ function validateState(state) {
     sessions.set(session.id, session);
   }
   requireRecord(unique([...sessions.values()].map(session => session.transferId).filter(Boolean)), "unique workout transfer IDs");
+  if (state.calendarSlots !== undefined) {
+    const linked = new Map([...sessions.values()].filter(session=>session.transferId).map(session=>[session.transferId,session]));
+    records(state.calendarSlots, slot => text(slot.id) && slot.id.length <= 100 && workouts.has(slot.workoutId)
+      && calendarDate(slot.date) && slot.date >= "0001-01-01"
+      && (slot.seriesId === undefined ? slot.weeks === undefined && slot.occurrence === undefined :
+        text(slot.seriesId) && slot.seriesId.length <= 100 && ordinal(slot.weeks) && slot.weeks >= 2 && slot.weeks <= 52 &&
+        ordinal(slot.occurrence) && slot.occurrence <= slot.weeks)
+      && (slot.sessionTransferId === undefined || (validTransferId(slot.sessionTransferId)
+        && linked.get(slot.sessionTransferId)?.snapshot?.workout?.id === slot.workoutId)), "training calendar slots");
+    requireRecord(unique(state.calendarSlots.map(slot=>slot.id)) &&
+      unique(state.calendarSlots.map(slot=>slot.sessionTransferId).filter(Boolean)), "unique training calendar links");
+    const series = new Map();
+    for (const slot of state.calendarSlots.filter(row=>row.seriesId)) {
+      const block = series.get(slot.seriesId) ?? {workoutId:slot.workoutId,weeks:slot.weeks,occurrences:new Set()};
+      requireRecord(block.workoutId === slot.workoutId && block.weeks === slot.weeks && !block.occurrences.has(slot.occurrence),
+        "weekly calendar series");
+      block.occurrences.add(slot.occurrence);
+      series.set(slot.seriesId,block);
+    }
+  }
   for (const session of state.sessions) {
     validateSession(session, sessions, "finished", programs, rules, catalogue, workouts);
     if (session.snapshot.workout) continue;
@@ -554,6 +576,7 @@ export function inspectBackup(local, incoming) {
     for (const old of remaining.values()) groups.removed.push({kind,before:old});
   }
   compare("plan",local.workouts ?? [],incoming.workouts ?? [],row => row.id);
+  compare("calendar",local.calendarSlots ?? [],incoming.calendarSlots ?? [],row => row.id);
   // Older program and exercise files may have only a device-local ID.
   const catalogueId = row => row.key ? "key:"+row.key : "legacy:"+row.id;
   compare("program",local.programs ?? [],incoming.programs ?? [],catalogueId);
@@ -561,7 +584,7 @@ export function inspectBackup(local, incoming) {
   const sessions = backupSessions(incoming);
   compare("session",backupSessions(local),sessions,row => transferId(row.record));
   const dates = sessions.map(row => row.record.trainingDate).sort();
-  const otherChanges = ["settings","baselineTests","independentTests","painReports","weekDecisions",
+  const otherChanges = ["gymInventory","settings","baselineTests","independentTests","painReports","weekDecisions",
     "suggestionStates","variableHistory","anchorDate","nextSessionNumber"].filter(key=>!sameBackupValue(local[key],incoming[key]));
   return {groups,firstDate:dates[0],lastDate:dates.at(-1),otherChanges};
 }
@@ -603,16 +626,23 @@ export function importWorkoutTransfer(state, json) {
     && envelope.sourceId === transferId(source), "finished workout transfer");
   if ([...state.sessions, ...(state.pausedDrafts ?? []), ...(state.draft ? [state.draft] : [])]
     .some(session => transferId(session) === envelope.sourceId)) return null;
-  const {programs, rules, catalogue} = programRules(state);
+  const workout = (state.workouts ?? []).find(row => row.id === source.snapshot?.workout?.id);
+  validateTransferContent(source,programRules(state),workout);
+  const next = structuredClone(state);
+  const session = appendTransferredSession(next,source);
+  validateState(next);
+  replaceContents(state, next);
+  return session;
+}
+
+function validateTransferContent(source,{programs,rules,catalogue},workout) {
   const originProgram = source.snapshot?.program;
   const program = originProgram && programs.get(originProgram.id);
   if (originProgram && !(program && (originProgram.key
     ? originProgram.key === program.key : originProgram.name === program.name))) {
     throw new RangeError("Restore a backup that includes this workout’s program before importing the workout.");
   }
-  const originWorkout = source.snapshot?.workout;
-  const workout = originWorkout && (state.workouts ?? []).find(row => row.id === originWorkout.id);
-  if (originWorkout && !workout) {
+  if (source.snapshot?.workout && !workout) {
     throw new RangeError("Restore a backup that includes this workout before importing the session.");
   }
   const variableRules = workout ? namedSnapshotRules(source.snapshot, catalogue) : program ? rules : VARIABLES;
@@ -628,11 +658,12 @@ export function importWorkoutTransfer(state, json) {
     validateTransferClose(revision.close);
     return ordinal(revision.revision);
   }, "transferred revisions");
+}
 
-  const next = structuredClone(state);
+function appendTransferredSession(next,source) {
   const number = next.nextSessionNumber++;
   const session = {
-    ...source, id: `session-${number}`, number, transferId: envelope.sourceId,
+    ...source, id: `session-${number}`, number, transferId: transferId(source),
     close: null,
   };
   session.close = buildSessionClose(next, session);
@@ -649,9 +680,72 @@ export function importWorkoutTransfer(state, json) {
   next.sessions.push(session);
   next.sessions.sort((a, b) => a.trainingDate.localeCompare(b.trainingDate)
     || Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.number - b.number);
-  validateState(next);
-  replaceContents(state, next);
   return session;
+}
+
+// Import may assign another local session number and recompute comparisons.
+// User-entered measurements, notes, original targets and audit edits still
+// distinguish an identical transfer from a competing version.
+function transferRecording({id,number,transferId:identity,close,revisions,...record}) {
+  return {...record,variables:close?.variables,
+    revisions:(revisions ?? []).map(({close,...revision}) => ({...revision,variables:close?.variables}))};
+}
+
+export function inspectFinishedAdditions(local,backup) {
+  const localRecords = new Map(backupSessions(local).map(({record}) => [transferId(record),record]));
+  const localPlans = new Map((local.workouts ?? []).map(plan => [plan.id,plan]));
+  const backupPlans = new Map((backup.workouts ?? []).map(plan => [plan.id,plan]));
+  const context = programRules(local);
+  return backup.sessions.map(session => {
+    const id = transferId(session);
+    const existing = localRecords.get(id);
+    if (existing) {
+      const same = existing.status === "finished" && sameBackupValue(transferRecording(existing),transferRecording(session));
+      return {id,session,status:same ? "identical" : "conflict"};
+    }
+    const planId = session.snapshot.workout?.id;
+    const localPlan = localPlans.get(planId);
+    const requiredPlan = !localPlan && backupPlans.get(planId);
+    try {
+      if (requiredPlan) {
+        // Only stage a missing template whose custom catalogue items have the
+        // same identity and load definition on both devices.
+        for (const {catalogId} of requiredPlan.items.filter(item => item.catalogId.startsWith("custom-"))) {
+          const incoming = backup.customExercises?.find(entry => entry.id === catalogId);
+          const here = context.catalogue.get(catalogId);
+          requireRecord(incoming && here && incoming.key === here.key && incoming.name === here.name &&
+            sameBackupValue(incoming.load,here.load),"custom exercise dependency");
+        }
+        validateStoredWorkout(requiredPlan,[...context.catalogue.values()]);
+      }
+      validateTransferContent(session,context,localPlan || requiredPlan);
+      return {id,session,status:"ready",requiredPlan};
+    } catch (error) {
+      if (!(error instanceof RangeError || error.name === "BackupError")) throw error;
+      return {id,session,status:"unavailable"};
+    }
+  });
+}
+
+export function addFinishedFromBackup(state,backup,selectedIds) {
+  requireRecord(Array.isArray(selectedIds) && unique(selectedIds) && selectedIds.length,"selected finished workouts");
+  const selected = new Set(selectedIds);
+  const rows = inspectFinishedAdditions(state,backup).filter(row => selected.has(row.id));
+  requireRecord(rows.length === selected.size && rows.every(row => ["ready","identical"].includes(row.status)),
+    "selected workouts changed or have unavailable dependencies");
+  const ready = rows.filter(row => row.status === "ready").sort((a,b) =>
+    a.session.trainingDate.localeCompare(b.session.trainingDate) || Date.parse(a.session.startedAt)-Date.parse(b.session.startedAt)
+      || a.session.number-b.session.number);
+  if (!ready.length) return 0;
+  const next = structuredClone(state);
+  for (const {session,requiredPlan} of ready) {
+    if (requiredPlan && !next.workouts?.some(plan => plan.id === requiredPlan.id))
+      (next.workouts ??= []).push({...structuredClone(requiredPlan),archived:true});
+    appendTransferredSession(next,structuredClone(session));
+  }
+  validateState(next);
+  replaceContents(state,next);
+  return ready.length;
 }
 
 function auditChanges(before, after, path = "actual") {

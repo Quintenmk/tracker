@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { equipmentGroups } from "./muscle-catalogue.js";
+import { stationForExercise } from "./gym-layout.js";
 import { MUSCLES, MUSCLE_PROFILES, EVIDENCE, hasMuscleProfile, rankedAlternatives } from "./muscle-profiles.js";
 import { exerciseCatalog } from "./programs.js";
 import { term } from "./terms.js";
@@ -132,6 +133,34 @@ export function floorSwapDescription(match, descriptionId, basis) {
     h("small", {}, t("Shared supporting", "共同辅助肌群") + " · " + supporting),
     h("small", {}, t(...profile.difference)),
     basis && h("small", {}, t("Load", "重量基准") + " · " + term(basis)));
+}
+
+// Keep the order supplied by muscle overlap while narrowing to usable stations.
+export function floorMatches(matches, stations, equipment) {
+  return matches.filter(({id}) => (!stations || stations.includes(stationForExercise(id).id)) &&
+    (!equipment || MUSCLE_PROFILES[id].equipment === equipment));
+}
+
+export function floorAlternatives(matches, inventory, renderOption) {
+  const list = h("div");
+  const message = h("p", {role:"status", hidden:true});
+  const groups = new Set(matches.map(({id}) => MUSCLE_PROFILES[id].equipment));
+  const where = inventory && h("select", {onChange:refresh},
+    h("option", {value:"gym"},inventory.name), h("option", {value:"all"},t("All stations","全部站点")));
+  const equipment = groups.size > 1 && h("select", {onChange:refresh},
+    h("option", {value:""},t("Any equipment","全部器材")),
+    Object.entries(equipmentGroups).filter(([id]) => groups.has(id)).map(([id,label]) => h("option",{value:id},t(...label))));
+  function refresh() {
+    const filtered = floorMatches(matches,where?.value === "gym" ? inventory.stations : null,equipment?.value);
+    list.replaceChildren(...filtered.map(renderOption));
+    message.hidden = filtered.length > 0;
+    message.textContent = filtered.length ? "" : t("No compatible exercises match these filters.","这些筛选条件下没有可替换的动作。");
+  }
+  refresh();
+  return h("details", {className:"floor-similar"}, h("summary", {}, t("Similar exercises","相似动作")),
+    (where || equipment) && h("div",{className:"floor-swap-filters"},
+      where && h("label",{},t("Stations","站点"),where),
+      equipment && h("label",{},t("Equipment","器材"),equipment)),message,list);
 }
 
 // Opening, filtering, comparing, and closing are read-only. Only the explicit

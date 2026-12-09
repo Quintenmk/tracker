@@ -384,6 +384,9 @@ body { background: #222929; }
   background:#303733; color:#f8f6ec; border:1px solid #73796c; }
 .floor-similar .floor-choice::after { content:none; }
 .floor-similar small { color:#d5d9ce; }
+.floor-swap-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:.4rem; }
+.floor-swap-filters label { display:grid; gap:.2rem; min-width:0; color:#f8f6ec; }
+.floor-swap-filters select { width:100%; min-width:0; min-height:48px; }
 .overview-slot { border-top:1px solid var(--line); }
 .session-target-form { display:grid; gap:.5rem; padding:.25rem 0 .75rem; }
 .floor-review { background:transparent; color:#e7e5d9; border:0; font-size:.83rem; }

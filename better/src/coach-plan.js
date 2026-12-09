@@ -3,6 +3,7 @@ import { activeLanguage, t } from "./i18n.js";
 import { exerciseCatalog } from "./programs.js";
 import { term } from "./terms.js";
 import { validateWorkoutItems } from "./workouts.js";
+import { stationForExercise } from "./gym-layout.js";
 
 const format = "tracker-next-workout-v1";
 const fields = ["catalogId", "sets", "restS", "repsMin", "repsMax", "targetLoad", "distanceM", "durationS", "inclinePct"];
@@ -61,6 +62,7 @@ export function existingCoachPlan(state, plan) {
 
 export function coachSessions(state, session, scope = "same") {
   if (!session) return [];
+  if (scope === "selected") return [session];
   const identity = item => item.snapshot.workout?.id ??
     JSON.stringify([item.snapshot.program?.key ?? item.snapshot.program?.id ?? null, item.day]);
   return state.sessions.filter(other => other.status === "finished" && (scope === "all" || identity(other) === identity(session)) &&
@@ -74,19 +76,25 @@ function metricAllowed(entry, key) {
   return entry.metrics?.includes(key);
 }
 
-export function formatCoachRequest(state, session, language = activeLanguage(), scope = "same") {
+export function formatCoachRequest(state, session, language = activeLanguage(), scope = "same", {gym,minutes,alternatives=false} = {}) {
   const tr = (en, zh) => t(en, zh, language);
-  const catalogue = exerciseCatalog(state);
+  const catalogue = exerciseCatalog(state).filter(entry=>!gym || gym.stations.includes(stationForExercise(entry).id));
   const sessions = coachSessions(state, session, scope);
-  const example = {format, name: tr("Next workout", "下次训练"), items: [
-    {catalogId: "db-bench", sets: 3, repsMin: 8, repsMax: 10, restS: 90}
-  ]};
+  if (!catalogue.length) return tr("No exercises match the current gym. Add a station in My gyms or turn off the gym filter before sharing.",
+    "当前健身房没有匹配动作。请在“我的健身房”中添加训练站，或关闭器械筛选后再分享。");
+  const illustration=catalogue.find(entry=>entry.id==="db-bench") ?? catalogue[0];
+  const item={catalogId:illustration.id,sets:3,restS:90};
+  if (illustration.repsMin!=null) Object.assign(item,{repsMin:8,repsMax:10});
+  const example = {format, name: tr("Next workout", "下次训练"), items:[item]};
   const guide = [
     tr("Review my recorded workouts and propose my next workout. Treat missing measurements as unknown. Keep planned targets separate from performed results.",
       "请根据我的实际训练记录拟定下一次训练。缺失的测量值视为未知，区分计划目标和已完成的成绩。"),
-    tr("You may include advice. Put exactly one workout proposal in a fenced json block. Tracker accepts this structure:",
-      "可以附上建议。请在一个 json 代码块中放入且只放入一个训练提案。格式如下："),
-    JSON.stringify(example),
+    alternatives ? tr("Return two choices in one fenced JSON block: your regular proposal and a shorter alternative. Each choice uses the workout format below and a distinct name.",
+      "在一个 JSON 代码块中提供两个不同名称的选项：常规训练和较短方案。每个选项采用下方的训练格式。") :
+      tr("You may include advice. Put exactly one workout proposal in a fenced JSON block.","可以附上建议，请在一个 JSON 代码块中放入一个训练提案。"),
+    JSON.stringify(alternatives ? {format:"tracker-workout-choices-v1",plans:[example,{...example,name:tr("Short option","简短方案"),items:[{...example.items[0],sets:2}]}]} : example),
+    Number.isInteger(minutes) && minutes>=1 && minutes<=1440 ? tr("Available training time","可用训练时间")+" · "+minutes+" "+tr("minutes","分钟") : null,
+    gym ? tr("Use only exercises from the station-filtered catalogue below.","仅使用下方按可用训练站筛选后的目录中的动作。") : null,
     tr("Use an existing catalogId in each item. Include sets (1–50) and restS (0–3600 seconds). When reps are listed, include both repsMin and repsMax (1–500). For holds, cardio and tests use only the supported fields shown below. Order items as they should be performed. Up to 40 items.",
       "每个训练项目使用下表已有的 catalogId，填写 sets（1–50 组）和 restS（0–3600 秒）。有次数要求时填写 repsMin 和 repsMax（1–500 次）。静力动作、有氧和测试仅使用表中支持的字段。按训练顺序排列，最多 40 项。"),
     tr('A proposed weight may use targetLoad, e.g. {"value":16,"unit":"kg","basis":"per hand"}. Use kg or lb and the exact listed basis; assistance uses kg. Omit a weight if unknown. The example numbers illustrate the format.',
@@ -99,13 +107,13 @@ export function formatCoachRequest(state, session, language = activeLanguage(), 
       return entry.id + " | " + term(entry.name, language) + " | " + options.join(", ");
     }),
     ...sessions.flatMap((item, index) => [index ? tr("Earlier workout", "以往训练") : tr("Selected workout", "本次选中的训练"),
-      formatClaude(item, language).trimEnd()]),
+      formatClaude(item, language,{comparison:scope!=="selected"}).trimEnd()]),
     sessions.length ? null : tr("Workout history · No finished sessions selected.", "训练历史 · 尚无选中的已完成训练。")
   ];
   return guide.filter(line => line != null).join("\n");
 }
 
-export function parseCoachPlan(text, state, language = activeLanguage()) {
+function readCoachReply(text,language) {
   const fail = (en, zh) => { throw new RangeError(t(en, zh, language)); };
   if (typeof text !== "string" || !text.trim() || text.length > 200000) {
     fail("Paste a reply with one workout proposal (up to 200,000 characters).", "请粘贴含一个训练提案的回复（最多 200,000 个字符）。");
@@ -115,6 +123,25 @@ export function parseCoachPlan(text, state, language = activeLanguage()) {
   let proposal;
   try { proposal = JSON.parse((blocks[0]?.[1] ?? text).trim()); }
   catch { fail("Could not read the proposal. Paste its JSON or the reply containing the json block.", "无法读取提案。请粘贴 JSON 或含有 json 代码块的回复。"); }
+  return proposal;
+}
+
+export function parseCoachPlan(text, state, language = activeLanguage()) {
+  return validateCoachProposal(readCoachReply(text,language),state,language);
+}
+
+export function parseCoachChoices(text,state,language=activeLanguage()) {
+  const reply=readCoachReply(text,language);
+  if (reply?.format!=="tracker-workout-choices-v1") return [validateCoachProposal(reply,state,language)];
+  if (!exactFields(reply,["format","plans"]) || !Array.isArray(reply.plans) || reply.plans.length!==2)
+    throw new RangeError(t("The choices format needs exactly two workout plans.","双选方案格式需要包含两个训练计划。",language));
+  const plans=reply.plans.map(plan=>validateCoachProposal(plan,state,language));
+  if (plans[0].name===plans[1].name) throw new RangeError(t("Give each option a different name.","请为两个选项设置不同的名称。",language));
+  return plans;
+}
+
+function validateCoachProposal(proposal,state,language) {
+  const fail = (en, zh) => { throw new RangeError(t(en, zh, language)); };
   if (!exactFields(proposal, ["format", "name", "items"]) || proposal.format !== format ||
       typeof proposal.name !== "string" || !proposal.name.trim() || proposal.name.trim().length > 80 ||
       !Array.isArray(proposal.items) || proposal.items.length < 1 || proposal.items.length > 40) {
