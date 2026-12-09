@@ -4,7 +4,8 @@ import { renderChestStation } from "./chest-station.js";
 import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
 import { canSwapRemaining, effectiveExercise, setSessionTarget, swapRemaining, validVariation, variationPlan } from "./exercise-swaps.js";
-import { MUSCLES, rankedAlternatives } from "./muscle-profiles.js";
+import { rankedAlternatives } from "./muscle-profiles.js";
+import { floorSwapDescription } from "./similar-workouts.js";
 import { renderLiveStation } from "./live-station.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
 import {
@@ -1370,12 +1371,15 @@ export function renderLogger(session, actions) {
         id === originalId || validVariation(item.original,id));
       if (!candidates.length) return null;
       return h("details",{className:"floor-similar"},h("summary",{},t("Similar exercises","相似动作")),
-        candidates.map(({id,sharedPrimary}) => {
-          const name = exerciseName(variationPlan(item.original,id));
-          return h("button",{type:"button",className:"floor-choice","aria-label":name,
+        candidates.map(match => {
+          const id = match.id;
+          const replacement = variationPlan(item.original,id);
+          const name = exerciseName(replacement);
+          const descriptionId = "swap-" + item.id + "-" + id;
+          return h("button",{type:"button",className:"floor-choice","aria-label":name,"aria-describedby":descriptionId,
             onClick:() => actions.update(draft => {
               if (swapRemaining(draft,item.id,id)) draft.cursor = null;
-            })},h("strong",{},name),h("small",{},sharedPrimary.map(muscle => t(...MUSCLES[muscle].name)).join(" · ")));
+            })},h("strong",{},name),floorSwapDescription(match, descriptionId, replacement.target?.basis));
         }));
     };
     const shared = h("div", {className: "floor-shared", hidden: true});

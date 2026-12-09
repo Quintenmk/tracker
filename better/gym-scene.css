@@ -51,6 +51,11 @@ tracker-gym-scene[data-selector-pending="true"] > :is(canvas,.chest-decals) { vi
 .exercise-demo .demo-controls {display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.55rem;}
 .exercise-demo .demo-controls button {min-height:44px;min-width:0;}
 .exercise-demo figcaption {display:grid;gap:.3rem;margin-top:.6rem;font-size:.88rem;line-height:1.4;}
+.exercise-demo figcaption h3 {margin:.3rem 0;}
+.demo-guidance {margin:0 0 .45rem;}
+.demo-guidance dt {font-weight:700;}
+.demo-guidance dd {margin:0 0 .45rem;}
+.floor-swap-description {display:grid;gap:.2rem;text-align:start;overflow-wrap:anywhere;line-height:1.4;}
 .exercise-demo figcaption span {display:flex;align-items:baseline;gap:.42rem;}
 .demo-primary::before,.demo-support::before {content:"";flex:0 0 .72rem;height:.72rem;border-radius:50%;background:#e78247;}
 .demo-support::before {background:#5ab6a7;}

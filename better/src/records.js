@@ -518,6 +518,54 @@ export function decodeBackup(json) {
   return validateState(envelope.state);
 }
 
+// JSON object keys can be reordered when someone moves a backup between tools.
+// Array order is meaningful for plan items, set records and edit history.
+function sameBackupValue(a,b) {
+  if (a === b) return true;
+  if (a == null || b == null || typeof a !== "object" || typeof b !== "object" ||
+      Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i=0;i<a.length;i++) if (!sameBackupValue(a[i] ?? null,b[i] ?? null)) return false;
+    return true;
+  }
+  // JSON.stringify omits optional undefined object properties from the exported file.
+  const keys = Object.keys(a).filter(key=>a[key] !== undefined);
+  return keys.length === Object.keys(b).filter(key=>b[key] !== undefined).length &&
+    keys.every(key => Object.hasOwn(b,key) && sameBackupValue(a[key],b[key]));
+}
+
+function backupSessions(state) {
+  return [...state.sessions.map(record => ({status:"finished",record})),
+    ...(state.draft ? [{status:"active",record:state.draft}] : []),
+    ...(state.pausedDrafts ?? []).map(record => ({status:"paused",record}))];
+}
+
+export function inspectBackup(local, incoming) {
+  const groups = {removed:[], changed:[], added:[], identical:[]};
+  function compare(kind, before, after, identity) {
+    const remaining = new Map(before.map(row => [identity(row),row]));
+    for (const row of after) {
+      const id = identity(row), old = remaining.get(id);
+      remaining.delete(id);
+      const group = old == null ? "added" : sameBackupValue(old,row) ? "identical" : "changed";
+      groups[group].push({kind,before:old,after:row});
+    }
+    for (const old of remaining.values()) groups.removed.push({kind,before:old});
+  }
+  compare("plan",local.workouts ?? [],incoming.workouts ?? [],row => row.id);
+  // Older program and exercise files may have only a device-local ID.
+  const catalogueId = row => row.key ? "key:"+row.key : "legacy:"+row.id;
+  compare("program",local.programs ?? [],incoming.programs ?? [],catalogueId);
+  compare("exercise",local.customExercises ?? [],incoming.customExercises ?? [],catalogueId);
+  const sessions = backupSessions(incoming);
+  compare("session",backupSessions(local),sessions,row => transferId(row.record));
+  const dates = sessions.map(row => row.record.trainingDate).sort();
+  const otherChanges = ["settings","baselineTests","independentTests","painReports","weekDecisions",
+    "suggestionStates","variableHistory","anchorDate","nextSessionNumber"].filter(key=>!sameBackupValue(local[key],incoming[key]));
+  return {groups,firstDate:dates[0],lastDate:dates.at(-1),otherChanges};
+}
+
 function replaceContents(state, replacement) {
   for (const key of Object.keys(state)) delete state[key];
   return Object.assign(state, replacement);

@@ -22,7 +22,7 @@ import {
 } from "./format.js";
 import { renderProgress } from "./progress.js";
 import {
-  decodeBackup, editSession, encodeBackup, encodeWorkoutTransfer, importWorkoutTransfer, replaceState, resetState
+  decodeBackup, editSession, encodeBackup, encodeWorkoutTransfer, importWorkoutTransfer, inspectBackup, replaceState, resetState
 } from "./records.js";
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
 import { renderHistoricalEditor, renderHistorySets, workoutHistory } from "./history.js";
@@ -650,8 +650,60 @@ function settings(state) {
         ?? t("Version unavailable", "版本号不可用")))));
 }
 
+function backupInspection(local, backup) {
+  const {groups, firstDate, lastDate, otherChanges} = inspectBackup(local,backup);
+  const plans = backup.workouts ?? [];
+  const activePlans = listWorkouts(backup);
+  const visiblePlans = new Set([...listWorkouts(local),...activePlans]);
+  const archived = plans.filter(plan=>plan.archived).length;
+  const legacyCopies = plans.length-activePlans.length-archived;
+  const labels = {
+    removed:t("Only on this device · will be removed","仅在此设备上 · 恢复时移除"),
+    changed:t("Different versions · the backup copy will replace this device’s copy","内容不同 · 备份版本将替换本机版本"),
+    added:t("Only in the backup · will be added","仅在备份中 · 恢复时添加"),
+    identical:t("Identical in both","两处内容相同")
+  };
+  const status = {finished:t("Finished","已完成"),active:t("In progress","进行中"),paused:t("Paused","已暂停")};
+  function describe(kind,row) {
+    if (kind === "session") {
+      const {record} = row;
+      return [t("Session","训练记录")+" #"+record.number, record.trainingDate, sessionName(record), status[row.status]].join(" · ");
+    }
+    if (kind === "plan") return [t("Plan","计划"),row.name,"v"+row.version,
+      row.archived ? t("Archived","已归档") : visiblePlans.has(row) ? t("Active","启用") : t("Legacy copy","旧版副本")].join(" · ");
+    return (kind === "program" ? t("Program","训练方案") : t("Custom exercise","自定义动作"))+" · "+row.name;
+  }
+  const sections = Object.entries(groups).map(([key,rows]) => {
+    const summary = labels[key]+" ("+rows.length+")";
+    if (!rows.length) return h("p",{},summary);
+    const list = h("ul");
+    const details = h("details",{"data-backup-group":key,onToggle() {
+      if (!details.open || list.childElementCount) return;
+      for (const {kind,before,after} of rows) {
+        const from = before && describe(kind,before), to = after && describe(kind,after);
+        list.append(h("li",{},from && to && from !== to ? from+" → "+to : to ?? from));
+      }
+    }},h("summary",{},summary),list);
+    return details;
+  });
+  const names = {settings:t("settings","设置"),baselineTests:t("baseline tests","基准测试"),independentTests:t("other tests","其它测试"),
+    painReports:t("pain reports","疼痛记录"),weekDecisions:t("weekly decisions","每周决定"),suggestionStates:t("suggestion decisions","建议处理记录"),
+    variableHistory:t("variable history","参数历史"),anchorDate:t("cycle start date","周期开始日期"),nextSessionNumber:t("next session number","下次训练编号")};
+  return h("section",{"data-backup-inspection":""},h("h3",{},t("Backup preview","备份预览")),
+    h("p",{},t(`Saved plans · ${activePlans.length} active, ${archived} archived.`,
+      `已保存的计划：${activePlans.length} 个启用，${archived} 个已归档。`)),
+    legacyCopies>0 && h("p",{},t(`Legacy plan copies hidden from Home · ${legacyCopies}`,`首页隐藏的旧版计划副本 · ${legacyCopies} 个`)),
+    h("p",{},t(`Sessions · ${backup.sessions.length} finished, ${backup.draft ? 1 : 0} in progress, ${backup.pausedDrafts?.length ?? 0} paused.`,
+      `训练记录：已完成 ${backup.sessions.length} 次，进行中 ${backup.draft ? 1 : 0} 次，已暂停 ${backup.pausedDrafts?.length ?? 0} 次。`)),
+    firstDate && h("p",{},t("Training dates","训练日期")+" · "+firstDate+(firstDate===lastDate ? "" : " – "+lastDate)),
+    h("p",{},t("Restore replaces all Tracker data on this device with this file.","恢复后，此设备上的全部训练数据将替换为此文件中的内容。")),
+    sections,otherChanges.length ? h("p",{},t("Other data that will change","其它将更改的数据")+" · "+otherChanges.map(key=>names[key]).join(t(", ","、"))) : null);
+}
+
 function backupPanel() {
   const notice = h("p", { className: "hint", role: "status" });
+  const preview = h("div");
+  let reading = 0;
   const download = button(t("Download JSON backup", "下载 JSON 备份"), async () => {
     await saveQueue;
     if (failedChanges.length) { notice.textContent = t("Resolve the pending save before backing up.", "请先解决当前的保存问题，再备份。"); return; }
@@ -663,32 +715,51 @@ function backupPanel() {
     onChange: async event => {
       const file = event.target.files[0];
       if (!file) return;
+      const request = ++reading;
+      backupCandidate = null;
+      preview.replaceChildren();
+      notice.textContent = t("Reading backup…","正在读取备份…");
       try {
-        backupCandidate = decodeBackup(await file.text());
+        const parsed = decodeBackup(await file.text());
+        await saveQueue;
+        if (request !== reading || !picker.isConnected) return;
+        backupCandidate = parsed;
         show();
       } catch {
-        backupCandidate = null;
+        if (request !== reading || !picker.isConnected) return;
         notice.textContent = t("The file is not a valid Workout tracker backup.", "这不是有效的训练记录备份。");
       }
     } });
   const backup = backupCandidate;
+  const reviewedVersion = saved.version;
   const reset = () => save(next => resetState(next), { after: () => {
     backupCandidate = null;
     resetStep = 0;
     go("home");
   } });
-  return h("section", { className: "card" }, h("h2", {}, t("Backup", "备份")), download, field(t("Choose JSON backup", "选择 JSON 备份文件"), picker), notice,
-    backup ? h("div", {},
+  if (backup) preview.append(isBetterEdition() ? backupInspection(saved.state,backup) :
       h("p", {}, t(`Backup preview · ${backup.sessions.length} finished, ${backup.draft ? 1 : 0} in progress, and ${backup.pausedDrafts?.length ?? 0} paused. Restoring replaces workouts and settings on this device.`,
         `备份预览 · 已完成 ${backup.sessions.length} 次、进行中 ${backup.draft ? 1 : 0} 次、已暂停 ${backup.pausedDrafts?.length ?? 0} 次。恢复将替换此设备上的训练和设置。`)),
       h("div", { className: "buttons" }, button(t("Cancel restore", "取消恢复"), () => { backupCandidate = null; show(); }),
-        button(t("Replace with this backup", "用此备份恢复"), () => {
+        button(t("Replace with this backup", "用此备份恢复"), async () => {
+          await saveQueue;
           if (backupCandidate !== backup) return;
-          save(next => replaceState(next, backup), { after: () => {
+          if (failedChanges.length) {
+            notice.textContent = t("Resolve the pending save before restoring.","请先解决当前的保存问题，再恢复备份。");
+            return;
+          }
+          if (!preview.isConnected || saved.version !== reviewedVersion) { show(); return; }
+          save(next => {
+            if (backupCandidate !== backup || saved.version !== reviewedVersion)
+              throw new RangeError(t("Review this backup again before restoring.","请再次核对备份后再恢复。"));
+            replaceState(next, backup);
+          }, { after: () => {
             backupCandidate = null;
             go(saved.state.draft ? "workout" : "home");
           } });
-        }, "danger"))) : null,
+        }, "danger")));
+  return h("section", { className: "card" }, h("h2", {}, t("Backup", "备份")), download,
+    field(t("Choose JSON backup", "选择 JSON 备份文件"), picker), notice, preview,
     h("section", { className: "card" }, h("h3", {}, t("Reset device data", "重置设备数据")),
       resetStep === 0 ? button(t("Reset all data", "重置所有数据"), () => { resetStep = 1; show(); }, "danger") : [
         h("p", { className: "warning" }, resetStep === 1
@@ -835,7 +906,15 @@ function show() {
       move(index) { replayIndex = index; show(); main.querySelector("[data-step-title]")?.focus({preventScroll:true}); },
       close() { go("detail"); }
     }),
-    progress: () => renderProgress(state,id => {openSessionId=id; go("detail");}), info: renderInformation,
+    progress: () => renderProgress(state,(id,exerciseId) => {
+      openSessionId=id;
+      go("detail");
+      if (exerciseId) {
+        const heading = main.querySelector('[data-history-exercise="' + CSS.escape(exerciseId) + '"] h3');
+        heading?.focus({preventScroll:true});
+        heading?.scrollIntoView({block:"center"});
+      }
+    }), info: renderInformation,
     builder: () => renderWorkoutEditor(state, { save, refresh: show, back: () => go("home") }),
     workout: () => {
       const fallback = h("div");

@@ -9,6 +9,56 @@ const fields = ["catalogId", "sets", "restS", "repsMin", "repsMax", "targetLoad"
 const exactFields = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).every(key => allowed.includes(key));
 
+// Keep rep ranges and weight/unit/basis together when accepting or reverting a proposal.
+const coachTargetGroups = [["sets"], ["repsMin","repsMax"], ["restS"], ["targetLoad"], ["distanceM"], ["durationS"], ["inclinePct"]];
+
+export function compareCoachTargets(session, items, catalogue) {
+  const remaining = [...(session?.snapshot.exercises ?? [])];
+  const rows = items.map(proposed => {
+    const entry = catalogue.get(proposed.catalogId);
+    const index = remaining.findIndex(ex => {
+      if (ex.catalogKey && ex.catalogKey !== entry.key) return false;
+      if (ex.catalogId) return ex.catalogId === entry.id;
+      return ex.name === entry.name && (ex.variableId === entry.id || ex.id === entry.id);
+    });
+    if (index < 0) return {proposed};
+    const [original] = remaining.splice(index,1);
+    const baseline = {sets:original.sets.length, repsMin:original.reps?.min ?? null, repsMax:original.reps?.max ?? null,
+      restS:original.restS?.min, distanceM:original.distanceM, durationS:original.durationS, inclinePct:original.inclinePct};
+    if (baseline.durationS == null && original.kind === "hold" && original.target?.unit === "s" && original.target.value != null)
+      baseline.durationS = original.target.value;
+    if (original.target?.value != null && ["lb","kg"].includes(original.target.unit)) {
+      const {value,unit,basis} = original.target;
+      baseline.targetLoad = {value,unit,basis};
+    }
+    const changes = [];
+    for (const keys of coachTargetGroups) {
+      const restRange = keys[0] === "restS" && original.restS?.max !== baseline.restS;
+      if (!restRange && keys.every(key => JSON.stringify(baseline[key]) === JSON.stringify(proposed[key]))) continue;
+      const previous = {...proposed};
+      for (const key of keys) {
+        if (baseline[key] === undefined) delete previous[key];
+        else previous[key] = baseline[key];
+      }
+      let reusable = !restRange && (keys[0] !== "restS" || Number.isFinite(baseline.restS));
+      if (reusable) {
+        try { validateWorkoutItems([previous],[entry]); }
+        catch { reusable = false; }
+      }
+      changes.push({keys,reusable});
+    }
+    return {proposed,original,baseline,changes};
+  });
+  return {rows,omitted:remaining};
+}
+
+export function existingCoachPlan(state, plan) {
+  const signature = items => JSON.stringify(items.map(item => [...fields, "loadStepKg"].map(key =>
+    key === "targetLoad" && item.targetLoad ? [item.targetLoad.value,item.targetLoad.unit,item.targetLoad.basis] : item[key] ?? null)));
+  const desired = signature(plan.items);
+  return state.workouts?.find(workout => !workout.archived && workout.name === plan.name && signature(workout.items) === desired);
+}
+
 export function coachSessions(state, session, scope = "same") {
   if (!session) return [];
   const identity = item => item.snapshot.workout?.id ??
@@ -75,14 +125,27 @@ export function parseCoachPlan(text, state, language = activeLanguage()) {
   const items = proposal.items.map((item, index) => {
     const n = index + 1;
     const entry = entries.get(item?.catalogId);
+    if (!entry && typeof item?.catalogId === "string") {
+      const id = item.catalogId.slice(0,100);
+      fail(`Item ${n} uses unknown exercise “${id}”. Replace its catalogId with one from the request’s exercise catalogue.`,
+        `第 ${n} 项的动作“${id}”无法识别。请使用请求中动作目录里的 catalogId。`);
+    }
     if (!entry || !exactFields(item, fields) || !Object.hasOwn(item, "sets") || !Object.hasOwn(item, "restS")) {
       fail("Item " + n + " needs a known catalogue ID, sets, restS and supported target fields.",
         "第 " + n + " 项需要有效的目录 ID、sets、restS 和支持的目标字段。");
     }
+    if (item.targetLoad !== undefined) {
+      if (entry.load?.[0] !== "kg") fail(`Remove targetLoad from item ${n}. This exercise does not take a weight target.`,
+        `请删除第 ${n} 项的 targetLoad。此动作不使用重量目标。`);
+      const units = entry.load[1] === "assistance" ? ["kg"] : ["kg","lb"];
+      if (!exactFields(item.targetLoad,["value","unit","basis"]) || !units.includes(item.targetLoad.unit) ||
+          item.targetLoad.basis !== entry.load[1]) {
+        fail(`Item ${n} needs a targetLoad with value, unit (${units.join(" / ")}) and basis "${entry.load[1]}". Omit targetLoad if unknown.`,
+          `第 ${n} 项的 targetLoad 需要 value、unit（${units.join(" / ")}）和 basis "${entry.load[1]}"。未知重量可省略 targetLoad。`);
+      }
+    }
     if ((entry.repsMin == null ? "repsMin" in item || "repsMax" in item : item.repsMin == null || item.repsMax == null) ||
-        ["durationS", "distanceM", "inclinePct"].some(key => key in item && (!metricAllowed(entry, key) || item[key] == null)) ||
-        item.targetLoad !== undefined && (!exactFields(item.targetLoad, ["value", "unit", "basis"]) ||
-          entry.load?.[1] === "assistance" && item.targetLoad.unit !== "kg")) {
+        ["durationS", "distanceM", "inclinePct"].some(key => key in item && (!metricAllowed(entry, key) || item[key] == null))) {
       fail("Check the reps, unit and activity targets in item " + n + ".", "请检查第 " + n + " 项的次数、单位和活动目标。");
     }
     try { return validateWorkoutItems([item], catalogue, {generateIds: true})[0]; }

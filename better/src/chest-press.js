@@ -1,4 +1,5 @@
 import { clearSetRest, skipTimer, startSetRest } from "./timer.js";
+import { equipmentProfile } from "./equipment-profiles.js";
 
 const isUnit = unit => unit === "kg" || unit === "lb";
 const lastCalendarTimestamp = Date.parse("9999-12-31T23:59:59.999Z");
@@ -9,24 +10,18 @@ export function isChestPress(exercise) {
   return (exercise?.catalogId ?? exercise?.variableId ?? exercise?.id) === "chest-press";
 }
 
-// Each pair comes from one printed row. Rounded kg markings vary between Matrix decals.
-// Sources: Matrix Versa weight stack assembly guide (D1/D2), and part 006620-D.
-const referenceKg = [4.5, 9, 14, 18, 23, 27, 32, 36, 41, 45, 50, 54, 59, 64, 68, 73, 77, 82, 86, 91];
-const standardKg = [4.5, 9, 14, 18, 23, 27, 32, 36, 41, 45, 50, 54, 59, 63, 68, 72];
-const heavyKg = [4.5, 9, 14, 18, 23, 29, 36, 43, 50, 57, 63, 70, 77, 84, 90, 97, 104];
-const addOn = {kg: 2.3, lb: 5};
-const stacks = {
-  reference: {id: "reference", kg: referenceKg, lb: referenceKg.map((_, i) => (i + 1) * 10), addOn: null},
-  "versa-standard": {id: "versa-standard", kg: standardKg, lb: standardKg.map((_, i) => (i + 1) * 10), addOn},
-  "versa-heavy": {id: "versa-heavy", kg: heavyKg, lb: [10, 20, 30, 40, 50, 65, 80, 95, 110, 125, 140, 155, 170, 185, 200, 215, 230], addOn},
-  manual: {id: "manual", kg: [], lb: [], addOn: null},
-};
-export const CHEST_STACK_IDS = Object.freeze(Object.keys(stacks));
+export const CHEST_STACK_IDS = Object.freeze(["reference","versa-standard","versa-heavy","manual"]);
 
 export function snapshotChestStack(exercise, id) {
-  if (CHEST_STACK_IDS.includes(id)) return structuredClone(stacks[id]);
-  if (exercise.loadStepKg > 0) return {id: "custom-step", kg: [], lb: [], addOn: null, stepKg: exercise.loadStepKg};
-  return structuredClone(stacks.reference);
+  if (id === "manual") return {id,kg:[],lb:[],addOn:null};
+  if (!CHEST_STACK_IDS.includes(id)) {
+    if (exercise.loadStepKg > 0) return {id:"custom-step",kg:[],lb:[],addOn:null,stepKg:exercise.loadStepKg};
+    id = "reference";
+  }
+  // The gym guide and the logger use the same physical decal. Copy its printed
+  // values into the existing snapshot format so another setup cannot change a set.
+  const profile = equipmentProfile("chest-press","chest-press",id);
+  return {id, kg:[...profile.kg], lb:[...profile.lb], addOn:profile.addOns[1] ? {...profile.addOns[1]} : null};
 }
 
 export function chestStackProfile(session, exercise) {

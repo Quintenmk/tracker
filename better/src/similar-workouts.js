@@ -8,8 +8,11 @@ import { term } from "./terms.js";
 export { hasMuscleProfile };
 
 const names = new Map(exerciseCatalog({}).map(entry => [entry.id, entry.name]));
-const exerciseName = id => term(names.get(id));
-const muscleNames = ids => ids.map(id => t(...MUSCLES[id].name)).join(t(", ", "、"));
+export const catalogueExerciseName = id => term(names.get(id));
+export const muscleNames = (ids, compact = false) => ids.map(id => {
+  const muscle = MUSCLES[id];
+  return t(...(compact && muscle.shortName ? muscle.shortName : muscle.name));
+}).join(t(", ", "、"));
 export const primaryMuscleNames = id => hasMuscleProfile(id) ? muscleNames(MUSCLE_PROFILES[id].primary) : "";
 const button = (label, onClick, attrs = {}) => h("button", {type: "button", onClick, ...attrs}, label);
 
@@ -94,7 +97,7 @@ function muscleMap(profile) {
   return h("div", {className: "muscle-atlas"}, map, legend, detail);
 }
 
-function sources(ids) {
+export function muscleEvidence(ids) {
   return h("details", {className: "muscle-sources"},
     h("summary", {}, t("Evidence and sources", "依据和来源")),
     h("ul", {}, [...new Set(ids)].map(id => {
@@ -107,7 +110,7 @@ function sources(ids) {
 function profileCard(id, label, open) {
   const profile = MUSCLE_PROFILES[id];
   return h("section", {className: "muscle-profile"},
-    h("span", {className: "eyebrow"}, label), h("h3", {}, exerciseName(id)),
+    h("span", {className: "eyebrow"}, label), h("h3", {}, catalogueExerciseName(id)),
     h("small", {className: "muted"}, t(...profile.setup)), h("p", {}, t(...profile.difference)),
     h("details", {open}, h("summary", {}, t("Muscles targeted", "目标肌群")), muscleMap(profile)));
 }
@@ -117,6 +120,18 @@ function sharedMuscles(match) {
     h("dt", {}, t("Shared primary", "共同主要肌群")), h("dd", {}, muscleNames(match.sharedPrimary)),
     h("dt", {}, t("Shared supporting", "共同辅助肌群")),
     h("dd", {}, match.sharedSecondary.length ? muscleNames(match.sharedSecondary) : t("None listed", "暂无共同记录")));
+}
+
+// Keep the tap target named for the exercise. Its description is read separately
+// by assistive technology and is visible before a single tap commits the swap.
+export function floorSwapDescription(match, descriptionId, basis) {
+  const profile = MUSCLE_PROFILES[match.id];
+  const supporting = match.sharedSecondary.length ? muscleNames(match.sharedSecondary, true) : t("None listed", "暂无共同记录");
+  return h("span", {id:descriptionId, className:"floor-swap-description"},
+    h("small", {}, t("Shared primary", "共同主要肌群") + " · " + muscleNames(match.sharedPrimary, true)),
+    h("small", {}, t("Shared supporting", "共同辅助肌群") + " · " + supporting),
+    h("small", {}, t(...profile.difference)),
+    basis && h("small", {}, t("Load", "重量基准") + " · " + term(basis)));
 }
 
 // Opening, filtering, comparing, and closing are read-only. Only the explicit
@@ -140,7 +155,7 @@ export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {})
     candidates.replaceChildren(...matches.map(match => h("li", {},
       h("button", {type: "button", className: "similar-candidate", "data-candidate": match.id,
         onClick: () => compare(match)},
-        h("strong", {}, exerciseName(match.id)), h("span", {"aria-hidden": "true"}, "›"),
+        h("strong", {}, catalogueExerciseName(match.id)), h("span", {"aria-hidden": "true"}, "›"),
         h("small", {}, t(...MUSCLE_PROFILES[match.id].setup))),
       sharedMuscles(match))));
     feedback.textContent = matches.length ? "" : t("No reviewed matches with this equipment.", "这种器材暂无已核实的相似动作。");
@@ -148,7 +163,7 @@ export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {})
   function browse(previous) {
     renderCandidates();
     content.replaceChildren(
-      h("p", {className: "similar-origin"}, t("Compared with ", "对比动作："), h("strong", {}, exerciseName(id))),
+      h("p", {className: "similar-origin"}, t("Compared with ", "对比动作："), h("strong", {}, catalogueExerciseName(id))),
       h("p", {className: "muted"}, t("Exercises with more shared primary muscles come first. Shared supporting muscles break ties.",
         "按共同主要肌群数量排序。数量相同时，优先显示共同辅助肌群较多的动作。")),
       h("div", {className: "field"}, h("label", {htmlFor: filter.id}, t("Equipment", "器材")), filter), feedback, candidates);
@@ -162,7 +177,7 @@ export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {})
     content.replaceChildren(back, sharedMuscles(match),
       profileCard(id, t("Comparing from", "当前动作"), false),
       profileCard(match.id, t("Alternative", "备选动作"), true),
-      sources([...profile.sources, ...other.sources]));
+      muscleEvidence([...profile.sources, ...other.sources]));
     footer.replaceChildren();
     if (onChoose) footer.append(button(actionLabel || t("Use this exercise", "使用此动作"), () => {
       dialog.close();

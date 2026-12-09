@@ -223,6 +223,14 @@ details > summary { cursor: pointer; padding: .62rem 0; font-weight: 660; }
 .history-set-row > div { overflow-wrap: anywhere; line-height: 1.45; }
 .progress-figure { margin: 1rem 0; }
 .progress-chart { width: 100%; height: auto; display: block; color: var(--brand); }
+.progress-figure:has(.progress-chart-scroll) {margin-inline:0;}
+.progress-chart-scroll {overflow-x:auto; overscroll-behavior-x:contain;}
+.progress-chart [role="button"] {cursor:pointer; touch-action:manipulation;}
+.progress-chart [role="button"]:hover {fill:var(--brand); fill-opacity:.12;}
+.progress-chart [role="button"]:focus-visible {
+  outline:none; fill:var(--brand); fill-opacity:.2; stroke:var(--brand); stroke-width:3px; vector-effect:non-scaling-stroke;
+}
+.history-set-list h3:focus-visible {outline:3px solid var(--brand); outline-offset:3px;}
 .progress-table { overflow-x: auto; }
 .progress-table table { width: 100%; border-collapse: collapse; }
 .progress-table td, .progress-table th { padding: .45rem; text-align: start; border-bottom: 1px solid var(--line); }

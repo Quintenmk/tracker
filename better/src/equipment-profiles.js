@@ -116,8 +116,12 @@ const stations = {
   "pec-deck": ultra("G7-S22",300,200,d3),
   "chest-press": [
     stack("reference", "Matrix · 006620-D", aura10, 200, noTrim,
-      ["Match the 20-hole decal: 140 lb / 64 kg, 160 lb / 73 kg and 200 lb / 91 kg on the bottom row.", "请核对 20 孔贴纸：140 磅对应 64 公斤，160 磅对应 73 公斤，最下方是 200 磅 / 91 公斤。"], aura10Source),
-    ...versa("VS-S13","versa-standard","versa-heavy"), ...ultra("G7-S13",240,160)],
+      ["Match the 20-hole decal: 140 lb / 64 kg, 160 lb / 73 kg and 200 lb / 91 kg on the bottom row.", "请核对 20 孔贴纸：140 磅对应 64 公斤，160 磅对应 73 公斤，最下方是 200 磅 / 91 公斤。"], aura10Source,
+      {decalCode:"006620-D", frameCodes:[]}),
+    ...versa("VS-S13","versa-standard","versa-heavy").map(item => item.id === "versa-standard"
+      ? {...item, decalCode:"D1", frameCodes:["VS-S13"]}
+      : {...item, decalCode:"D2", frameCodes:["VS-S13H","VS-S13P"]}),
+    ...ultra("G7-S13",240,160)],
   "incline-press-machine": [...versa("VS-S131","vs-s131-standard","vs-s131-heavy"),
     plates("MG-PL14", kgLb(5.4,12), "https://images.jhtassets.com/c63a9559e36f7254af87a5ab2fd523232303a483/original/named/MagnumInclineBenchPress%2B54513%2Beng%2Bus%2BProductSellSheet.pdf", {maxTraining: kgLb(245,540)})],
   "shoulder-press-machine": ultra("G7-S23",200,120),

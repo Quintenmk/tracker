@@ -147,7 +147,7 @@ export function renderHistorySets(session) {
     session.snapshot.exercises.map(plan => {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
       const stack = chestStackLine(entry);
-      return h("article", {className: "card"}, h("h3", {}, exerciseName(plan)),
+      return h("article", {className: "card", "data-history-exercise":plan.id}, h("h3", {tabIndex:-1}, exerciseName(plan)),
         h("p", {className: "muted"}, targetText(plan)),
         stack && h("p", {className: "muted"}, stack),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>

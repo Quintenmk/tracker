@@ -100,7 +100,7 @@ function exerciseObservation(session, exercise, entry) {
   const name = labels.size === 1 ? [...labels][0] : exercise.name;
   const incomplete = missing || sets.length !== performed.length || performed.length === 0 ||
     performed.some(set => set.stoppedEarly);
-  const row = { name, date: session.trainingDate, number: session.number, metrics: [] };
+  const row = { name, date: session.trainingDate, number: session.number, sessionId:session.id, exerciseId:exercise.id, metrics: [] };
   if (labels.size > 1) return { ...row, issue: "Different exercise variations in the session" };
   if (incomplete) {
     return { ...row, issue: performed.length ? "Partial or skipped set entries" : "No completed sets recorded" };
@@ -157,8 +157,9 @@ export function summarizeProgress(state, today = localDate()) {
     const actual = intervalSpeed(session);
     if (session.snapshot.run.mode !== "none") runs.push({ date, number, target: measured(target) ? target : null, actual });
     const entries = new Map(session.actual.exercises.map(entry => [entry.exerciseId, entry]));
-    for (const plan of session.snapshot.exercises) {
+    for (const [index,plan] of session.snapshot.exercises.entries()) {
       const row = exerciseObservation(session, plan, entries.get(plan.id));
+      row.position = index + 1;
       const series = exercises.get(row.name) ?? [];
       series.push(row);
       exercises.set(row.name, series);
@@ -185,15 +186,16 @@ function formatValue(value, unit, basis) {
   return [value, term(unit), term(basis)].filter(item => item != null && item !== "").join(" ");
 }
 
-function chart(title, unit, basis, rows, machine) {
-  const width = 300;
+function chart(title, unit, basis, rows, machine, openSession) {
+  const plotted = rows.slice(-40);
+  const width = openSession ? Math.max(300,plotted.length * 48) : 300;
   const height = 88;
   const margin = 12;
-  const plotted = rows.slice(-40);
   const values = plotted.map(row => row.value);
   const low = Math.min(...values);
   const high = Math.max(...values);
-  const x = index => plotted.length === 1 ? width / 2 : margin + index * (width - margin * 2) / (plotted.length - 1);
+  const x = index => openSession ? (index + .5) * width / plotted.length :
+    plotted.length === 1 ? width / 2 : margin + index * (width - margin * 2) / (plotted.length - 1);
   const y = value => high === low ? height / 2 : (height - margin) - (value - low) * (height - margin * 2) / (high - low);
   const coordinates = plotted.map((row, index) => [x(index), y(row.value)]);
   const heading = [term(title),machine].filter(Boolean).join(" · ");
@@ -201,7 +203,7 @@ function chart(title, unit, basis, rows, machine) {
   const label = t(`${heading}. Latest ${latest}.`, `${heading}，最新记录为 ${latest}。`);
   const trend = shape("svg", {
     class: "progress-chart", viewBox: `0 0 ${width} ${height}`, width: "100%", height: "auto",
-    role: "img", "aria-label": label
+    role: openSession ? "group" : "img", "aria-label": label
   });
   trend.append(
     shape("line", { x1: margin, x2: width - margin, y1: height - margin, y2: height - margin, stroke: "var(--divider)" }),
@@ -211,11 +213,27 @@ function chart(title, unit, basis, rows, machine) {
       cx, cy, r: 3.5, fill: "var(--brand)", stroke: "var(--card)", "stroke-width": 1.1
     }, [shape("title", {}, [`${plotted[index].date} · ${formatValue(plotted[index].value, unit, basis)}`])]))
   );
+  if (openSession) {
+    trend.style.minWidth = plotted.length * 48 + "px";
+    plotted.forEach((point,index) => {
+      const left = index === 0 ? 0 : (x(index-1) + x(index)) / 2;
+      const right = index === plotted.length-1 ? width : (x(index) + x(index+1)) / 2;
+      const target = shape("rect",{x:left,y:0,width:right-left,height,fill:"transparent",tabindex:0,role:"button",
+        "aria-label":point.sourceLabel + " · " + formatValue(point.value,unit,basis)});
+      const open = () => openSession(point.sessionId,point.exerciseId);
+      target.addEventListener("click",open);
+      target.addEventListener("keydown",event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+      });
+      trend.append(target);
+    });
+  }
   const summary = plotted.length === 1
     ? `${plotted[0].date} · ${formatValue(plotted[0].value, unit, basis)}`
     : `${plotted[0].date} ${t("to", "至")} ${plotted.at(-1).date} · ${formatValue(low, unit, basis)} ${t("to", "至")} ${formatValue(high, unit, basis)}`;
   return h("figure", { className: "progress-figure" }, h("figcaption", {},
-    h("h3", {}, heading), h("small", { className: "muted" }, summary)), trend);
+    h("h3", {}, heading), h("small", { className: "muted" }, summary)),
+    openSession ? h("div",{className:"progress-chart-scroll"},trend) : trend);
 }
 
 function dataTable(caption, headings, rows) {
@@ -227,35 +245,43 @@ function dataTable(caption, headings, rows) {
           index === 0 ? h("th", { scope: "row" }, value) : h("td", {}, value))))))));
 }
 
-function exerciseCharts({ name, rows }) {
+function exerciseCharts({ name, rows }, openSession) {
   const seriesByMetric = new Map();
-  for (const { metrics, date, machine } of rows) {
+  const rowsPerSession = new Map();
+  for (const {sessionId} of rows) rowsPerSession.set(sessionId,(rowsPerSession.get(sessionId) ?? 0)+1);
+  const sourceLabel = row => [t("View sets","查看各组"),row.date,"#"+row.number,
+    rowsPerSession.get(row.sessionId)>1 && t("Exercise "+row.position,"第 "+row.position+" 个动作")].filter(Boolean).join(" · ");
+  for (const row of rows) {
+    const { metrics, date, machine, sessionId, exerciseId } = row;
     for (const { label, unit, basis, value } of metrics) {
       const key = JSON.stringify([label,unit,basis,machine]);
       const series = seriesByMetric.get(key) ?? { label, unit, basis, machine, points: [] };
-      series.points.push({ date, value });
+      series.points.push({date,value,sessionId,exerciseId,sourceLabel:sourceLabel(row)});
       seriesByMetric.set(key, series);
     }
   }
   return [
     !seriesByMetric.size && h("p", { className: "muted" }, t("No complete measurements for this exercise yet.", "这个动作还没有完整记录。")),
     [...seriesByMetric.values()].map(({ label, unit, basis, points, machine }) =>
-      chart(label, unit, basis, points, machine)),
+      chart(label, unit, basis, points, machine, openSession)),
     dataTable(term(name), [term("Workout"), t("Recorded values", "记录值")], rows.map(row => [
-      [`${row.date} · #${row.number}`,row.machine].filter(Boolean).join(" · "),
+      openSession ? h("button",{type:"button",onClick:()=>openSession(row.sessionId,row.exerciseId)},
+        [sourceLabel(row),row.machine].filter(Boolean).join(" · ")) :
+        [`${row.date} · #${row.number}`,row.machine].filter(Boolean).join(" · "),
       h("div", {}, row.metrics.map(metric => h("div", {}, `${term(metric.label)} · ${formatValue(metric.value, metric.unit, metric.basis)}`)),
         row.issue && h("small", { className: "muted" }, term(row.issue)))
     ]))
   ];
 }
 
-function exerciseSection(exercises) {
-  const output = h("div", {}, exercises.length ? exerciseCharts(exercises[0])
+function exerciseSection(exercises, openSession) {
+  const output = h("div", {}, exercises.length ? exerciseCharts(exercises[0],openSession)
     : h("p", { className: "muted" }, t("Finish a workout to see exercise trends.", "完成一次训练后即可查看动作趋势。")));
   const selector = exercises.length ? h("label", { className: "field" }, t("Exercise", "动作"), h("select", {
-    onChange: event => output.replaceChildren(...exerciseCharts(exercises[Number(event.target.value)]).flat().filter(Boolean))
+    onChange: event => output.replaceChildren(...exerciseCharts(exercises[Number(event.target.value)],openSession).flat().filter(Boolean))
   }, exercises.map(({ name }, index) => h("option", { value: String(index) }, term(name))))) : null;
-  return h("section", { className: "card" }, h("h2", {}, t("Exercise trends", "动作趋势")), selector, output);
+  return h("section", { className: "card" }, h("h2", {}, t("Exercise trends", "动作趋势")), selector,
+    openSession && exercises.length > 0 && h("p",{className:"muted"},t("Select a chart point or recorded workout to see its sets.","点选图表上的记录点或训练记录，查看对应的各组。")),output);
 }
 
 function testsSection(tests, standard) {
@@ -329,6 +355,6 @@ export function renderProgress(state, openSession) {
         t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
       ].map(text => h("li", {}, text)))),
     isBetterEdition() && muscleSection(state,openSession),
-    exerciseSection(exercises),
+    exerciseSection(exercises,isBetterEdition() ? openSession : undefined),
     testsSection(tests, state.settings.selectedScoreStandard));
 }

@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { isBetterEdition, t } from "./i18n.js";
 import { chestStackDescription, chestStackName, term } from "./terms.js";
+import { chestSetupGuide } from "./chest-how-to.js";
 import { stationPreviousSets, stationReferenceControls } from "./station-references.js";
 import { previewExerciseButton, repTargetButton, stationDialog } from "./station-editors.js";
 import { setSessionTarget } from "./exercise-swaps.js";
@@ -254,10 +255,11 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const addonLabel = h("span");
     const addon = h("input", {type:"checkbox", "data-stack-addon":"", onChange() { toggleAddOn(addon.checked); }});
     const fine = h("label", {className:"station-addon"}, addon, addonLabel);
+    const guide = docked && h("div");
     const selector = h("section", {className: "station-weight-editor", hidden: true},
       !docked && h("div", {className: "station-sheet-heading"}, h("h2", {}, t("Select weight", "选择重量")), close),
       setupLabel, fixedSetup, description, !docked && hint, fine,
-      h("div", {className: "station-load-control"}, field(t("Exact weight", "准确重量"), exact), field(t("Unit", "单位"), units)), !docked && list);
+      h("div", {className: "station-load-control"}, field(t("Exact weight", "准确重量"), exact), field(t("Unit", "单位"), units)), guide, !docked && list);
     const zoomRack = h("div", {className:"zoom-rack", role:"group", "aria-label":t("Weight plates","配重片")});
     const setupTitle = t("Machine setup / exact weight","器械设置 / 准确重量");
     const setupButton = command("weight-settings", setupTitle, () => {
@@ -338,6 +340,12 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       fixedSetup.hidden = !setupLabel.hidden;
       fixedSetup.textContent = chestStackName(profile.id);
       description.textContent = chestStackDescription(profile.id);
+      if (guide && guide.dataset.profile !== profile.id) {
+        const content = chestSetupGuide(profile.id);
+        guide.replaceChildren(...(content ? [content] : []));
+        guide.dataset.profile = profile.id;
+        guide.hidden = !content;
+      }
       list.hidden = hint.hidden = profile.id === "manual";
       selectedWeight.textContent = plateLabel();
       fillList();
