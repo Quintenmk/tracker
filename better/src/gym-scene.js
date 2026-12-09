@@ -840,6 +840,7 @@ export function gymScene(options = {}) {
         if (!this.pose && !directSelector(this.options) && !this.options.demo && departingCamera && performance.now()-departingCamera.time < 450 &&
             this.location.room.id === departingCamera.roomId && this.options.view !== departingCamera.view && !reducedMotion()) {
           this.tween = {from:departingCamera.pose, start:performance.now()};
+          this.dataset.cameraMoving = "true";
         }
         if (departingCamera?.stationId && this.location.station?.id === departingCamera.stationId &&
             performance.now()-departingCamera.time < 450 && !reducedMotion()) {
