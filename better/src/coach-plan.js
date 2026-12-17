@@ -1,9 +1,9 @@
-import { formatClaude } from "./format.js";
+import { additiveOptions, coachCatalogue, coachSessions, coachingRecord } from "./coach-context.js";
+export { coachSessions } from "./coach-context.js";
 import { activeLanguage, t } from "./i18n.js";
 import { exerciseCatalog } from "./programs.js";
 import { term } from "./terms.js";
 import { validateWorkoutItems } from "./workouts.js";
-import { stationForExercise } from "./gym-layout.js";
 
 const format = "tracker-next-workout-v1";
 const fields = ["catalogId", "sets", "restS", "repsMin", "repsMax", "targetLoad", "distanceM", "durationS", "inclinePct"];
@@ -60,40 +60,36 @@ export function existingCoachPlan(state, plan) {
   return state.workouts?.find(workout => !workout.archived && workout.name === plan.name && signature(workout.items) === desired);
 }
 
-export function coachSessions(state, session, scope = "same") {
-  if (!session) return [];
-  if (scope === "selected") return [session];
-  const identity = item => item.snapshot.workout?.id ??
-    JSON.stringify([item.snapshot.program?.key ?? item.snapshot.program?.id ?? null, item.day]);
-  return state.sessions.filter(other => other.status === "finished" && (scope === "all" || identity(other) === identity(session)) &&
-    (other.id === session.id || other.trainingDate < session.trainingDate ||
-      (other.trainingDate === session.trainingDate && other.number < session.number)))
-    .sort((a, b) => b.trainingDate.localeCompare(a.trainingDate) || b.number - a.number);
-}
-
 function metricAllowed(entry, key) {
   if (key === "durationS") return entry.kind === "hold" || entry.metrics?.includes("elapsedS");
   return entry.metrics?.includes(key);
 }
 
-export function formatCoachRequest(state, session, language = activeLanguage(), scope = "same", {gym,minutes,alternatives=false} = {}) {
+export function formatCoachRequest(state, session, language = activeLanguage(), scope = "selected", options = {}) {
+  const {gym,minutes,alternatives=false,goal="",extras=[]} = options;
   const tr = (en, zh) => t(en, zh, language);
-  const catalogue = exerciseCatalog(state).filter(entry=>!gym || gym.stations.includes(stationForExercise(entry).id));
   const sessions = coachSessions(state, session, scope);
-  if (!catalogue.length) return tr("No exercises match the current gym. Add a station in My gyms or turn off the gym filter before sharing.",
-    "当前健身房没有匹配动作。请在“我的健身房”中添加训练站，或关闭器械筛选后再分享。");
+  const catalogue = coachCatalogue(state,sessions,options);
+  if (!catalogue.length) return tr("No exercises match. Choose the full catalogue, review custom names or turn off the gym filter.",
+    "无匹配动作。请选择全部内置动作、核对自定义名称或关闭健身房筛选。");
   const illustration=catalogue.find(entry=>entry.id==="db-bench") ?? catalogue[0];
   const item={catalogId:illustration.id,sets:3,restS:90};
   if (illustration.repsMin!=null) Object.assign(item,{repsMin:8,repsMax:10});
   const example = {format, name: tr("Next workout", "下次训练"), items:[item]};
   const guide = [
+    ...sessions.flatMap((item,index) => [index ? tr("Earlier workout","以往训练") : tr("Selected workout","本次选中的训练"),
+      coachingRecord(item,language,options)]),
+    sessions.length ? null : tr("Workout history · No finished sessions selected.", "训练历史 · 尚无选中的已完成训练。"),
+    ...additiveOptions(state,session,language).filter(item=>extras.includes(item.id)).map(item=>item.label),
+    goal.trim() && tr("My goal","我的目标")+" · "+goal,
+    Number.isInteger(minutes) && minutes>=1 && minutes<=1440 ? tr("Available training time","可用训练时间")+" · "+minutes+" "+tr("minutes","分钟") : null,
+    tr("Reply in English.","请使用简体中文回复。"),
     tr("Review my recorded workouts and propose my next workout. Treat missing measurements as unknown. Keep planned targets separate from performed results.",
       "请根据我的实际训练记录拟定下一次训练。缺失的测量值视为未知，区分计划目标和已完成的成绩。"),
     alternatives ? tr("Return two choices in one fenced JSON block: your regular proposal and a shorter alternative. Each choice uses the workout format below and a distinct name.",
       "在一个 JSON 代码块中提供两个不同名称的选项：常规训练和较短方案。每个选项采用下方的训练格式。") :
       tr("You may include advice. Put exactly one workout proposal in a fenced JSON block.","可以附上建议，请在一个 JSON 代码块中放入一个训练提案。"),
     JSON.stringify(alternatives ? {format:"tracker-workout-choices-v1",plans:[example,{...example,name:tr("Short option","简短方案"),items:[{...example.items[0],sets:2}]}]} : example),
-    Number.isInteger(minutes) && minutes>=1 && minutes<=1440 ? tr("Available training time","可用训练时间")+" · "+minutes+" "+tr("minutes","分钟") : null,
     gym ? tr("Use only exercises from the station-filtered catalogue below.","仅使用下方按可用训练站筛选后的目录中的动作。") : null,
     tr("Use an existing catalogId in each item. Include sets (1–50) and restS (0–3600 seconds). When reps are listed, include both repsMin and repsMax (1–500). For holds, cardio and tests use only the supported fields shown below. Order items as they should be performed. Up to 40 items.",
       "每个训练项目使用下表已有的 catalogId，填写 sets（1–50 组）和 restS（0–3600 秒）。有次数要求时填写 repsMin 和 repsMax（1–500 次）。静力动作、有氧和测试仅使用表中支持的字段。按训练顺序排列，最多 40 项。"),
@@ -106,11 +102,8 @@ export function formatCoachRequest(state, session, language = activeLanguage(), 
         entry.load?.[0] === "kg" ? "targetLoad (" + entry.load[1] + ")" : null].filter(Boolean);
       return entry.id + " | " + term(entry.name, language) + " | " + options.join(", ");
     }),
-    ...sessions.flatMap((item, index) => [index ? tr("Earlier workout", "以往训练") : tr("Selected workout", "本次选中的训练"),
-      formatClaude(item, language,{comparison:scope!=="selected"}).trimEnd()]),
-    sessions.length ? null : tr("Workout history · No finished sessions selected.", "训练历史 · 尚无选中的已完成训练。")
   ];
-  return guide.filter(line => line != null).join("\n");
+  return guide.filter(Boolean).join("\n");
 }
 
 function readCoachReply(text,language) {

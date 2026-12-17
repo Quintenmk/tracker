@@ -70,7 +70,7 @@ function loadText(load, fallback, language) {
     .filter(value => value != null && value !== "").join(" ");
 }
 
-function testText(result, selectedScoreStandard, language) {
+export function testText(result, selectedScoreStandard, language) {
   const name = result.name ?? result.event ?? testNames[result.kind] ?? "Test";
   const elapsed = result.elapsedS ?? result.durationS;
   const reps = result.strictReps ?? result.reps;
@@ -402,7 +402,7 @@ export function recordedSamples(actual, plannedSetId, history) {
     && (history || (plannedSetId != null && sample.period === "effort")));
 }
 
-function sampleText(sample, language) {
+export function sampleText(sample, language) {
   const name = sample.kind === "heart-rate" ? t("Heart rate", "心率", language) : t("Active energy", "活动能量", language);
   const source = sample.source === "apple-health" ? t("Apple Health", "Apple 健康", language)
     : sample.source === "health-connect" ? t("Health Connect", "Health Connect", language) : sample.source;
@@ -535,7 +535,7 @@ export function chestStackLine(entry, language = activeLanguage()) {
   return name ? `${t("Stack layout", "配重配置", language)} — ${name}` : "";
 }
 
-function exerciseBlocks(session, history, heading, language, selection = session.snapshot.exercises) {
+export function exerciseBlocks(session, history, heading, language, selection = session.snapshot.exercises) {
   const builtInPull = session.day === "Pull" && !session.snapshot.program;
   const blocks = builtInPull ? [`${t("Pull-up phase", "引体向上阶段", language)} — ${session.snapshot.pullUpPhase ?? 1}`] : [];
   for (const plan of selection) {
@@ -567,13 +567,13 @@ function exerciseBlocks(session, history, heading, language, selection = session
   return blocks;
 }
 
-function painText(pain, language) {
+export function painText(pain, language) {
   if (pain?.reported === false) return t("No", "无", language);
   if (pain?.reported !== true) return t(missing, "未记录", language);
   return parts(t("Yes", "有", language), pain.location, t(pain.onset?.toLowerCase(), pain.onset, language));
 }
 
-function changeText(recommendation, language) {
+export function changeText(recommendation, language) {
   const { from, to, unit, delta } = recommendation;
   const value = amount => amount == null ? t("Not set", "未设置", language) :
     unit ? measure(amount, unit, undefined, language) : String(amount);

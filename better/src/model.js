@@ -1,3 +1,4 @@
+import { compareSessions } from "./chronology.js";
 import { requireClear } from "./pending-sets.js";
 import {
   DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
@@ -83,8 +84,6 @@ export function localDate(date = new Date()) {
   return parts.map((value, i) => String(value).padStart(i ? 2 : 4, "0")).join("-");
 }
 
-const compareSessions = (a, b) => a.trainingDate.localeCompare(b.trainingDate)
-  || Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.number - b.number;
 const completed = (set) => set?.status === "completed";
 const attempted = (set) => completed(set) || set?.status === "modified";
 const numeric = (value) => typeof value === "number" && Number.isFinite(value);

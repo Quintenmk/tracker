@@ -627,6 +627,8 @@ function historyDetail(state) {
     session.snapshot.program ? h("p", {}, session.snapshot.program.name) : null,
     h("p", { className: "muted" }, t(`${session.trainingDate} · Session #${session.number} · Plan ${session.planVersion}`,
       `${session.trainingDate} · 第 ${session.number} 次训练 · 计划版本 ${session.planVersion}`)),
+    isBetterEdition() && h("p",{className:"muted"},t("Copy for Claude and Share include full historical context, notes and pain reports. For a limited request, choose Plan next workout with LLM.",
+      "复制给 Claude 和分享会包含完整历史背景、备注和疼痛报告。如需限制分享范围，请选择“用 LLM 规划下次训练”。")),
     h("div", { className: "buttons" }, button(t("Copy for Claude", "复制给 Claude"), doCopy, "primary"),
       button(t("Share", "分享"), async () => {
         const text = formatClaude(session);
@@ -1016,6 +1018,7 @@ function show() {
     overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
       cancel:cancelWorkoutControls(state.draft)}),
     coach: () => renderCoachHandoff(state,{save,back:() => go(openSessionId ? "detail" : "home"),
+      isCurrent: async () => state === saved.state && !failedChanges.length && (await readState(db))?.version === saved.version,
       session:state.sessions.find(item => item.id === openSessionId)}),
     replay: () => renderGymReplay(state.sessions.find(s => s.id === openSessionId), replayIndex, {
       pose(station, options) { workoutPlace = station; workoutPose = options; },

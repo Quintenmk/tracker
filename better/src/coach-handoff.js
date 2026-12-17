@@ -1,6 +1,8 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
-import { coachSessions, compareCoachTargets, existingCoachPlan, formatCoachRequest, parseCoachChoices } from "./coach-plan.js";
+import { requestControls } from "./coach-request.js";
+import { newestFirst } from "./chronology.js";
+import { compareCoachTargets, existingCoachPlan, parseCoachChoices } from "./coach-plan.js";
 import { activeGymInventory } from "./gym-inventory.js";
 import { stationForExercise } from "./gym-layout.js";
 import { exerciseCatalog } from "./programs.js";
@@ -22,66 +24,22 @@ function targetText(item, key) {
 
 const targetKeys = ["sets","repsMin","targetLoad","distanceM","durationS","inclinePct","restS"];
 
-export function renderCoachHandoff(state, {save, back, session}) {
-  const records = [...state.sessions].filter(s => s.status === "finished").sort((a,b) =>
-    b.trainingDate.localeCompare(a.trainingDate) || b.number - a.number);
+export function renderCoachHandoff(state, {save, back, session, isCurrent}) {
+  const records = state.sessions.filter(s => s.status === "finished").sort(newestFirst);
   let selected = session ?? records[0];
   const entries = new Map(exerciseCatalog(state).map(e => [e.id, e]));
-  const message = h("p", {className:"muted", role:"status"});
   const feedback = h("p", {role:"status"});
-  const manual = h("div");
   const output = h("section", {"aria-live":"polite"});
   const gym=activeGymInventory(state);
-  const changed=()=>{updateCount();manual.replaceChildren();};
-  const duration=h("input",{type:"number",min:1,max:1440,step:1,inputMode:"numeric",onInput:changed});
-  const useGym=h("input",{type:"checkbox",onChange:changed});
-  const choices=h("input",{type:"checkbox",onChange:changed});
-  const requestText = () => formatCoachRequest(state, selected, undefined, context.value,{
-    gym:useGym.checked ? gym : null,minutes:duration.valueAsNumber,alternatives:choices.checked});
-  const requestBody = h("textarea", {readOnly:true, rows:8, "aria-label":t("Full request preview","完整请求预览")});
-  const requestPreview = h("details", {onToggle:() => {
-    if (requestPreview.open) requestBody.value = requestText();
-  }}, h("summary", {}, t("Preview what will be shared","预览将分享的内容")), requestBody);
   const reply = h("textarea", {id:"llm-reply", rows:5, maxLength:200000, spellcheck:false, onInput:() => {
     output.replaceChildren();
     feedback.textContent = "";
   }});
-  const picker = h("select", {id:"llm-session", onChange:event => {
-    selected = records.find(s => s.id === event.target.value);
+  const controls = requestControls(state,{session:selected,isCurrent,select(value) {
+    selected=value;
     output.replaceChildren();
-    feedback.textContent = "";
-    updateCount();
-    manual.replaceChildren();
-  }}, records.map(s => h("option", {value:s.id, selected:s.id === selected?.id}, s.trainingDate + " · #" + s.number + " · " +
-    (s.snapshot.workout?.name ?? term(s.day)))));
-  const context = h("select", {id:"llm-history", onChange:() => { updateCount(); manual.replaceChildren(); }},
-    h("option", {value:"same"}, t("Earlier sessions of this workout", "同一计划的以往训练")),
-    h("option", {value:"all"}, t("All earlier workouts", "全部以往训练")),
-    h("option", {value:"selected"}, t("Selected session only", "仅选中的训练")));
-  function updateCount() {
-    const n = Math.max(0, coachSessions(state, selected, context.value).length - 1);
-    message.textContent = selected ? t("Includes the selected session and " + n + " earlier workouts.",
-      "包含选中的训练及之前的 " + n + " 次训练记录。") :
-      t("The request includes the exercise catalogue. You can also import a proposal below.", "请求中包含动作目录。你也可以在下方导入训练提案。");
-    if (requestPreview.open) requestBody.value = requestText();
-  }
-  function fallback(text) {
-    const area = h("textarea", {readOnly:true, rows:6, value:text, "aria-label":t("LLM request text", "LLM 请求文本")});
-    manual.replaceChildren(area);
-    area.focus();
-    area.select();
-  }
-  async function exportRequest(share) {
-    if (!duration.reportValidity()) return;
-    const text = requestText();
-    try {
-      if (share && navigator.share) await navigator.share({text});
-      else if (!share && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        message.textContent = t("Workout context and reply format copied.", "训练记录和回复格式已复制。");
-      } else fallback(text);
-    } catch (error) { if (error.name !== "AbortError") fallback(text); }
-  }
+    feedback.textContent="";
+  }});
   function preview() {
     output.replaceChildren();
     let plans;
@@ -160,18 +118,9 @@ export function renderCoachHandoff(state, {save, back, session}) {
     sync();
     heading.focus();
   }
-  updateCount();
   return h("section", {className:"coach-handoff"}, button(t("Back", "返回"), back),
     h("h1", {}, t("Plan with an LLM", "用 LLM 制定训练计划")),
-    h("section", {className:"card"}, h("h2", {}, t("Export workout context", "导出训练记录")),
-      records.length > 0 && h("div", {className:"field"}, h("label", {htmlFor:picker.id}, t("Workout session", "训练场次")), picker),
-      records.length > 0 && h("div", {className:"field"}, h("label", {htmlFor:context.id}, t("Include history", "包含历史记录")), context),
-      message, requestPreview, h("details",{},h("summary",{},t("Planning preferences","计划偏好")),
-        h("label",{className:"field"},t("Time available (minutes)","可用时间（分钟）"),duration),
-        gym && h("label",{className:"checkbox-field"},useGym,t("Use equipment at ","使用以下健身房的器械：")+gym.name),
-        h("label",{className:"checkbox-field"},choices,t("Request a regular and a shorter option","请求常规及较短两个方案"))),
-      h("div", {className:"buttons"}, button(t("Copy for LLM", "复制给 LLM"), () => exportRequest(false)),
-        button(t("Share with LLM", "分享给 LLM"), () => exportRequest(true))), manual),
+    controls,
     h("section", {className:"card"}, h("h2", {}, t("Import next workout", "导入下次训练")),
       h("div", {className:"field"}, h("label", {htmlFor:reply.id}, t("Paste the LLM reply", "粘贴 LLM 回复")), reply),
       button(t("Preview workout", "预览训练计划"), preview), feedback, output));

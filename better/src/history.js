@@ -1,4 +1,5 @@
 import { h } from "./dom.js";
+import { newestFirst } from "./chronology.js";
 import { correctPairedEquipment, liveExerciseId, liveKind, liveResultDiffers, reconcileEditedEquipment } from "./live-effort.js";
 import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { renderEquipmentControl } from "./equipment-control.js";
@@ -17,7 +18,7 @@ const statuses = [
 const field = (label, control) => h("label", { className: "field" }, label, control);
 
 export function workoutHistory(state, selectedId = "", language = activeLanguage()) {
-  const sessions = [...state.sessions].sort((a, b) => b.trainingDate.localeCompare(a.trainingDate) || b.number - a.number);
+  const sessions = [...state.sessions].sort(newestFirst);
   const templates = new Map((state.workouts ?? []).map(workout => [workout.id, workout]));
   const groups = new Map();
   for (const session of sessions) {

@@ -1,4 +1,5 @@
 import { exerciseCatalog } from "./programs.js";
+import { compareSessions, newestFirst } from "./chronology.js";
 import { unfinishedChestSet } from "./chest-press.js";
 import { pendingSets } from "./pending-sets.js";
 import { hasMuscleProfile } from "./muscle-profiles.js";
@@ -87,9 +88,8 @@ export function swapRemaining(session, exerciseId, id) {
 export function lastVariationSession(sessions, current, catalogId) {
   const variant = variants.get(catalogId);
   if (!variant) return null;
-  for (const session of [...sessions].sort((a,b) => b.trainingDate.localeCompare(a.trainingDate) || b.number-a.number)) {
-    if (session.trainingDate > current.trainingDate ||
-        session.trainingDate === current.trainingDate && session.number >= current.number || session.id === current.id) continue;
+  for (const session of [...sessions].sort(newestFirst)) {
+    if (compareSessions(session,current) >= 0 || session.id === current.id) continue;
     const matches = [];
     for (const plan of session.snapshot.exercises) {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);

@@ -1,3 +1,4 @@
+import { compareSessions } from "./chronology.js";
 import { buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 import { validateStoredWorkout } from "./workouts.js";
@@ -678,8 +679,7 @@ function appendTransferredSession(next,source) {
     return {...revision, close};
   });
   next.sessions.push(session);
-  next.sessions.sort((a, b) => a.trainingDate.localeCompare(b.trainingDate)
-    || Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.number - b.number);
+  next.sessions.sort(compareSessions);
   return session;
 }
 
@@ -733,9 +733,7 @@ export function addFinishedFromBackup(state,backup,selectedIds) {
   const rows = inspectFinishedAdditions(state,backup).filter(row => selected.has(row.id));
   requireRecord(rows.length === selected.size && rows.every(row => ["ready","identical"].includes(row.status)),
     "selected workouts changed or have unavailable dependencies");
-  const ready = rows.filter(row => row.status === "ready").sort((a,b) =>
-    a.session.trainingDate.localeCompare(b.session.trainingDate) || Date.parse(a.session.startedAt)-Date.parse(b.session.startedAt)
-      || a.session.number-b.session.number);
+  const ready = rows.filter(row => row.status === "ready").sort((a,b) => compareSessions(a.session,b.session));
   if (!ready.length) return 0;
   const next = structuredClone(state);
   for (const {session,requiredPlan} of ready) {

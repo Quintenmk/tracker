@@ -1,4 +1,5 @@
 import { h } from "./dom.js";
+import { compareSessions } from "./chronology.js";
 import { isBetterEdition, t } from "./i18n.js";
 import { MUSCLES, MUSCLE_PROFILES } from "./muscle-profiles.js";
 import { exerciseCatalog } from "./programs.js";
@@ -148,7 +149,7 @@ function consistencySummary(sessions, anchor, today) {
 
 export function summarizeProgress(state, today = localDate()) {
   const sessions = (state.sessions ?? []).filter(session => session.status === "finished" && session.trainingDate <= today)
-    .sort((a, b) => a.trainingDate.localeCompare(b.trainingDate) || a.number - b.number);
+    .sort(compareSessions);
   const exercises = new Map();
   const runs = [];
   for (const session of sessions) {
