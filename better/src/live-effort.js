@@ -1,4 +1,5 @@
 import { unfinishedChestSet } from "./chest-press.js";
+import { pendingSets } from "./pending-sets.js";
 import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { blockFields, blockResultDiffers, completeMeasuredResult, isMeasuredBlock } from "./format.js";
 import { stationForExercise } from "./gym-layout.js";
@@ -309,7 +310,9 @@ export function priorEquipmentChoice(plan,entry,effort) {
 // A tap starts the device clock. Only the separate Save action creates a set result.
 export function changeLiveEffort(session, exerciseId, setId, action, options = {}, now = Date.now()) {
   const slot = findSlot(session, exerciseId, setId);
-  if (!slot || !validTime(now) || unfinishedChestSet(session)) return false;
+  if (!slot || !validTime(now)) return false;
+  if (action !== "discard" && (unfinishedChestSet(session) ||
+      pendingSets(session).some(item => item.source === "chest" && item.setId === setId))) return false;
   const {plan,set,entry} = slot;
   const saved = session.ui?.liveEffort;
   if (saved && (saved.exerciseId !== exerciseId || saved.setId !== setId)) return false;
@@ -320,6 +323,7 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
   }
   if (action === "field" && draft.phase !== "active") {
     if (!updateField(plan,draft,options.key,options.value)) return false;
+    if (options.key === "unit" && draft.phase === "ready") draft.unitChosen = true;
   } else if (action === "equipment" && draft.phase !== "active") {
     if (!setEquipment(plan,draft,options.selection)) return false;
   } else if (action === "rep-detail") {

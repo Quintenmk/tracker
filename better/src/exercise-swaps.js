@@ -1,5 +1,6 @@
 import { exerciseCatalog } from "./programs.js";
 import { unfinishedChestSet } from "./chest-press.js";
+import { pendingSets } from "./pending-sets.js";
 import { hasMuscleProfile } from "./muscle-profiles.js";
 import { applySessionTarget, storeSessionTarget, validTargetPatch } from "./session-targets.js";
 
@@ -60,6 +61,7 @@ export function canSwapRemaining(session, plan) {
   if (session.status !== "draft" || !variants.has(identity(plan)) || unfinishedChestSet(session)) return false;
   const effort = session.ui?.liveEffort;
   if (effort && (effort.phase !== "ready" || effort.exerciseId !== plan.id)) return false;
+  if (pendingSets(session).some(entry => entry.exerciseId === plan.id)) return false;
   const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
   return !!entry && plan.sets.some(slot => !entry.sets.some(set => set.plannedSetId === slot.id));
 }

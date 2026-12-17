@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { isChestPress, unfinishedChestSet } from "./chest-press.js";
+import { requireClear, pendingSets } from "./pending-sets.js";
 import { renderChestStation } from "./chest-station.js";
 import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
@@ -607,6 +608,7 @@ const actualSet = (session, exercise, set) =>
   actualExercise(session, exercise.id)?.sets.find(item => item.plannedSetId === set.id);
 
 function storeSet(session, exercise, set, values) {
+  requireClear(session,exercise.id,set.id);
   const actual = actualExercise(session, exercise.id);
   const entry = {
     ...values, plannedSetId: set.id, ordinal: set.ordinal
@@ -1312,7 +1314,7 @@ export function renderLogger(session, actions) {
   const place = exercise && stationForExercise(exercise,result ?? {venue:here?.venue});
   const working = effort?.phase === "active" || effort?.phase === "confirm";
   const liveStation = exercise && unfinished?.exerciseId === exercise.id;
-  const useEquipmentConsole = cursor?.equipmentConsole || here || result?.equipmentSelection;
+  const useEquipmentConsole = cursor?.equipmentConsole || (here && here.setId === currentSet?.id) || result?.equipmentSelection;
   const station = exercise && !exercise.plannedName && isChestPress(exercise) && (liveStation || !useEquipmentConsole && !actions.compact && place.id === "chest-press");
   const open = view => actions.update(draft => { draft.cursor = view; });
   const resumeEffort = () => open(openExercise(session, session.snapshot.exercises.find(item => item.id === effort.exerciseId)));
@@ -1323,7 +1325,13 @@ export function renderLogger(session, actions) {
   }
   if (working && cursor && (exercise?.id !== effort.exerciseId || exercise.sets[cursor.setIndex]?.id !== effort.setId))
     return h("div", {className:"card"}, button(t("Resume unfinished effort", "继续未完成的训练"), resumeEffort),button(t("Workout overview","训练概览"),() => open(null)));
-  const wrapUp = exercise && !liveStation && !working ? () => actions.update(draft => {
+  const hasDraft = exercise && pendingSets(session).some(item => item.exerciseId === exercise.id);
+  const switchEntry = view => actions.update(draft => {
+    requireClear(draft,exercise.id);
+    draft.cursor = view;
+  });
+  const wrapUp = exercise && !liveStation && !working ? hasDraft ? actions.finish : () => actions.update(draft => {
+    requireClear(draft,exercise.id);
     const ended = (draft.ui ??= {}).endedExercises ??= [];
     if (draft.ui.liveEffort?.exerciseId === exercise.id) delete draft.ui.liveEffort;
     if (!ended.includes(exercise.id)) ended.push(exercise.id);
@@ -1333,8 +1341,8 @@ export function renderLogger(session, actions) {
     const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(planned) + 1];
     return renderChestStation(session, exercise, unfinished, {
       ...actions, wrapUp, nextStationId:nextWorkoutStation(session,exercise,currentSet), overview: () => open(null),
-      editSets: () => open({ ...cursor, manual: true }),
-      alternateEquipment: !unfinished && (() => open({...cursor,manual:false,equipmentConsole:true})),
+      editSets: hasDraft ? actions.finish : () => switchEntry({ ...cursor, manual: true }),
+      alternateEquipment: !unfinished && (hasDraft ? actions.finish : () => switchEntry({...cursor,manual:false,equipmentConsole:true})),
       nextExercise: next && (() => open(null))
     });
   }
@@ -1443,11 +1451,12 @@ export function renderLogger(session, actions) {
     live ? renderLiveStation(session, actions, exercise, cursor.setIndex ?? 0, {
       resume:resumeEffort,
       next:index => open(index < 0 ? null : {...cursor,setIndex:index}),
-      manual:() => open({...cursor,manual:true})
+      manual:hasDraft ? actions.finish : () => switchEntry({...cursor,manual:true})
     }) : exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
     exercise && !station && cursor.manual && !actions.compact && button(t("Back to live station","返回实时训练区"), () => open(openExercise(session, exercise))),
     exercise && !exercise.plannedName && isChestPress(exercise) && cursor.equipmentConsole && (!here || here.phase === "ready") && !result &&
-      button(t("Use Versa chest press","使用 Versa 推胸机"),() => actions.update(draft => {
+      button(t("Use Versa chest press","使用 Versa 推胸机"),hasDraft ? actions.finish : () => actions.update(draft => {
+        requireClear(draft,exercise.id);
         if (draft.ui?.liveEffort?.phase === "ready" && draft.ui.liveEffort.setId === currentSet.id) delete draft.ui.liveEffort;
         draft.cursor = {...cursor,equipmentConsole:false,manual:false};
       })),

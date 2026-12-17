@@ -1,4 +1,5 @@
 import { h } from "./dom.js";
+import { pendingSets, requireClear } from "./pending-sets.js";
 import { effectiveExercise, setSessionTarget } from "./exercise-swaps.js";
 import { canEditSessionTarget } from "./session-targets.js";
 import { effortName, exerciseName, isMeasuredBlock, setLine, targetText } from "./format.js";
@@ -31,6 +32,7 @@ function targetForm(original, slot, plan, update) {
     }
     if (!Object.keys(patch).length) return;
     update(draft => {
+      requireClear(draft,original.id,slot.id);
       if (!setSessionTarget(draft,original.id,slot.id,patch)) return;
       // An earlier pin choice cannot identify a new exact weight entered here.
       if ("target" in patch && draft.ui?.chestPress?.[slot.id]?.phase === "ready") delete draft.ui.chestPress[slot.id];
@@ -53,6 +55,7 @@ function targetForm(original, slot, plan, update) {
 }
 
 export function sessionOverview(session, {update, resume, finish, cancel}) {
+  const pending = pendingSets(session);
   return h("section",{className:"stack session-overview"},
     h("h1",{},t("Workout overview","训练概览")), h("h2",{},session.snapshot.workout?.name ?? term(session.day)),
     h("button",{type:"button",className:"primary",onClick:resume},t("Resume workout","继续训练")),
@@ -69,7 +72,9 @@ export function sessionOverview(session, {update, resume, finish, cancel}) {
           const result = entry?.sets.find(set => set.plannedSetId === slot.id);
           return h("details",{className:"overview-slot","data-overview-id":"set:"+slot.id},h("summary",{},effortName(plan,slot.ordinal) + " · " + exerciseName(plan)),
             h("p",{},targetText({...plan,setCount:1})),
-            canEditSessionTarget(session,original,slot) ? targetForm(original,slot,plan,update)
+            pending.some(item => item.setId === slot.id)
+              ? h("button",{type:"button",onClick:finish},t("Review set draft","核对本组草稿"))
+              : canEditSessionTarget(session,original,slot) ? targetForm(original,slot,plan,update)
             : h("p",{},result ? setLine(slot.ordinal,result,original,entry,true) : t("Set in progress","本组进行中")));
         }));
     }),

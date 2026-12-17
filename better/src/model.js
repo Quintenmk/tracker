@@ -1,3 +1,4 @@
+import { requireClear } from "./pending-sets.js";
 import {
   DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
   listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
@@ -923,6 +924,7 @@ function closeNamedWorkout(state, session) {
 export function finishSession(state, now = new Date()) {
   const session = state.draft;
   if (!session) return null;
+  requireClear(session);
   session.close = buildSessionClose(state, session);
   if (session.ui) {
     delete session.ui.endedExercises;

@@ -1,4 +1,6 @@
 import { h } from "./dom.js";
+import { pendingSets, PendingSetError, requireReview, reviewKey } from "./pending-sets.js";
+import { pendingReview, resolveEntry } from "./pending-review.js";
 import { openDatabase, readState, StaleStateError, writeState } from "./db.js";
 import {
   createState, discardActiveSession, finishSession, pauseSession, removePausedSession, resumeSession,
@@ -17,7 +19,7 @@ import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
 import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js";
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
-import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack, unfinishedChestSet } from "./chest-press.js";
+import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack } from "./chest-press.js";
 import {
   completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
 } from "./format.js";
@@ -171,6 +173,7 @@ function save(change, { refresh = true, after } = {}) {
       failedChanges.push(action);
       return;
     }
+    const awaiting = pendingSets(saved.state.draft).filter(item => item.phase === "confirm" && !item.recorded);
     setStatus(t("Saving…", "正在保存…"));
     try {
       saved = await writeState(db, saved.version, state => {
@@ -178,6 +181,12 @@ function save(change, { refresh = true, after } = {}) {
         return state;
       });
     } catch (error) {
+      if (error instanceof PendingSetError) {
+        setStatus(t("Workout changed. Check the saved entries before continuing.","训练记录已更改。请先核对保存的记录。"),true);
+        if (saved.state.draft) go("review");
+        else show();
+        return;
+      }
       if (error instanceof RangeError || error instanceof TypeError || error.name === "BackupError") {
         setStatus(displayError(error, "无法保存这次修改，请检查填写内容。"), true);
         return;
@@ -226,7 +235,11 @@ function save(change, { refresh = true, after } = {}) {
       return;
     }
     if (activeLanguage() !== (saved.state.settings.language ?? editionLanguage())) applyLanguage(saved.state.settings.language);
-    setStatus(t("Saved on device", "已保存到此设备"));
+    const draft = saved.state.draft;
+    const committed = awaiting.find(item => draft && draft.id === item.sessionId && draft.transferId === item.transferId &&
+      draft.actual.exercises[item.index]?.sets.some(row => row.plannedSetId === item.setId));
+    setStatus(committed ? t("Set "+committed.ordinal+" saved","第 "+committed.ordinal+" 组已保存")
+      : pendingSets(draft).length ? t("Draft saved","草稿已保存") : t("Saved on device", "已保存到此设备"));
     after?.();
     if (refresh) show();
   };
@@ -235,10 +248,11 @@ function save(change, { refresh = true, after } = {}) {
 }
 
 function changeDraft(change, options) {
-  const id = saved.state.draft?.id;
+  const {id,transferId} = saved.state.draft ?? {};
   if (!id) return;
   return save(state => {
-    if (state.draft?.id === id) change(state.draft);
+    if (state.draft?.id !== id || state.draft.transferId !== transferId) throw new PendingSetError();
+    change(state.draft);
   }, options);
 }
 
@@ -278,7 +292,11 @@ function cancelWorkoutControls(draft) {
     confirmation.hidden = false;
     keep.focus();
   }, "full danger");
+  const count = draft.actual.exercises.reduce((total,row) => total + row.sets.length,0);
+  const slot = saved.state.calendarSlots?.find(item => item.sessionTransferId === draft.transferId);
   const confirmation = h("div", {hidden:true},
+    h("p", {}, sessionName(draft) + " · #" + draft.number + " · " + t(count+" recorded sets",count+" 组已记录")),
+    slot && h("p",{},t("This reopens the scheduled workout on ","将重新开放以下日期的训练安排：") + slot.date),
     h("p", {}, t("Discard this workout and all sets logged in it?", "丢弃本次训练及已记录的所有组？")),
     h("div", {className:"buttons"}, keep,
       button(t("Discard workout", "丢弃训练"), () => save(next => {
@@ -431,9 +449,13 @@ function reviewMissing(session) {
 function review(state) {
   const session = state.draft;
   const data = session.actual;
+  let reviewed = reviewKey(state);
+  // These controls stay mounted while typing. Advance their review only
+  // after their own write commits, never when another workout replaces it.
+  const typing = {refresh:false, after:() => { reviewed = reviewKey(saved.state); }};
   const notes = h("textarea", { value: data.notes ?? "", onInput: event => {
     const value = event.target.value;
-    changeDraft(draft => { draft.actual.notes = value || null; }, { refresh: false });
+    changeDraft(draft => { draft.actual.notes = value || null; }, typing);
   } });
   const report = h("select", { onChange: event => {
     const reported = ({ yes: true, no: false })[event.target.value] ?? null;
@@ -450,17 +472,33 @@ function review(state) {
       changeDraft(draft => {
         (draft.inputs ??= {})[key] = raw;
         draft.actual[key] = value !== null && valid(value) ? value : null;
-      }, { refresh: false });
+      }, typing);
     }
   });
   const missing = reviewMissing(session);
-  const live = session.ui?.liveEffort;
-  const livePlan = live && session.snapshot.exercises.find(item => item.id === live.exerciseId);
-  const unfinished = livePlan && ["active","confirm"].includes(live.phase)
-    ? {exerciseId:livePlan.id, setIndex:livePlan.sets.findIndex(set => set.id === live.setId), phase:live.phase}
-    : unfinishedChestSet(session);
+  const entries = pendingSets(session);
+  function resolve(item,discard) {
+    const key = reviewed;
+    save(next => {
+      requireReview(next,key);
+      resolveEntry(next.draft,item,discard);
+    }, {refresh:false,after() {
+      go(discard ? "review" : "workout");
+      if (!discard) {
+        const input = document.querySelector("[data-station-reps], input[data-live-field], [data-action='start-set'], [data-live-action='start'], [data-live-action='finish'], [data-action='finish-set']");
+        input?.focus({preventScroll:true});
+      }
+    }});
+  }
+  let finishing = false;
   function finish() {
-    save(next => finishSession(next), { after: () => {
+    if (finishing) return;
+    finishing = true;
+    const key = reviewed;
+    save(next => {
+      requireReview(next,key);
+      finishSession(next);
+    }, { after: () => {
       completedSession = session.id;
       feedback([18, 45, 28]);
       openSessionId = session.id;
@@ -469,12 +507,7 @@ function review(state) {
   }
   return h("div", {}, h("h1", {}, t("Review workout", "核对训练记录")),
     h("p", { className: "muted" }, t(`${sessionName(session)} · Session #${session.number}`, `${sessionName(session)} · 第 ${session.number} 次训练`)),
-    unfinished && h("div", {className: "card"}, h("p", {}, unfinished.phase === "confirm"
-      ? t(`Set ${unfinished.setIndex + 1} is waiting to be saved.`, `第 ${unfinished.setIndex + 1} 组尚未保存。`)
-      : t(`Set ${unfinished.setIndex + 1} is still in progress.`, `第 ${unfinished.setIndex + 1} 组仍在进行中。`)),
-      button(t("Return to set", "返回本组"), () => changeDraft(draft => {
-        draft.cursor = {view: "exercise", exerciseId: unfinished.exerciseId, setIndex: unfinished.setIndex};
-      }, {after: () => go("workout")}))),
+    pendingReview(session,entries,resolve,() => go(isBetterEdition() && !watchMode ? "overview" : "home")),
     missing.length ? h("details", { className: "card warning" },
       h("summary", {}, t("Missing results", "还未填写的项目")), h("ul", {}, missing.map(item => h("li", {}, item)))) : null,
     h("section", { className: "card" },
@@ -484,7 +517,7 @@ function review(state) {
       data.pain?.reported === true ? [
         field(t("Pain location", "疼痛部位"), h("input", { value: data.pain.location ?? "", onInput: event => {
           const value = event.target.value;
-          changeDraft(draft => { draft.actual.pain.location = value; }, { refresh: false });
+          changeDraft(draft => { draft.actual.pain.location = value; }, typing);
         } })),
         field(t("Pain related to", "疼痛发生于"), (() => {
           const control = h("select", { onChange: event => {
@@ -499,7 +532,7 @@ function review(state) {
     painReports(state),
     h("div", { className: "buttons" },
       button(t("Back to workout", "返回训练"), () => go("workout")),
-      button(missing.length ? t("Finish with missing data", "保留未填项并结束训练") : t("Finish workout", "结束训练"), finish, "primary")));
+      !entries.length && button(missing.length ? t("Finish with missing data", "保留未填项并结束训练") : t("Finish workout", "结束训练"), finish, "primary")));
 }
 
 let historyFilterId = "";
@@ -1023,7 +1056,7 @@ function show() {
         selectChestStack(exerciseId, profileId, onSaved) {
           const draftId = state.draft.id;
           return save(next => {
-            if (next.draft?.id === draftId) chooseChestStack(next, exerciseId, profileId);
+            if (next.draft?.id !== draftId || !chooseChestStack(next, exerciseId, profileId)) throw new PendingSetError();
           }, {refresh: false, after() {
             if (saved.state.draft?.id === draftId) onSaved(saved.state.draft);
           }});
@@ -1264,7 +1297,7 @@ try {
     go("home");
   });
   applyLanguage(saved.state.settings.language);
-  setStatus(t("Saved on device", "已保存到此设备"));
+  setStatus(pendingSets(saved.state.draft).length ? t("Draft saved","草稿已保存") : t("Saved on device", "已保存到此设备"));
   show();
 } catch (error) {
   main.replaceChildren(h("h1", {}, t("Could not open workouts", "无法打开训练记录")),

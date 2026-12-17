@@ -12,7 +12,7 @@ import { stationPreviousSets, stationReferenceControls } from "./station-referen
 import { previewExerciseButton, repTargetButton, stationDialog, weightTargetButton } from "./station-editors.js";
 import { setSessionTarget } from "./exercise-swaps.js";
 
-const fieldLabels = {
+export const fieldLabels = {
   speedKmh:["Speed (km/h)", "速度（公里/小时）"], inclinePct:["Incline (%)","坡度（%）"],
   elapsedS:["Actual time (s)","实际用时（秒）"], distanceM:["Actual distance (m)","实际距离（米）"],
   holdS:["Hold time (s)","保持用时（秒）"], reps:["Reps completed","实际次数"], load:["Weight used","实际重量"],

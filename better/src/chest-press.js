@@ -1,5 +1,6 @@
 import { clearSetRest, skipTimer, startSetRest } from "./timer.js";
 import { equipmentProfile } from "./equipment-profiles.js";
+import { pendingSets } from "./pending-sets.js";
 
 const isUnit = unit => unit === "kg" || unit === "lb";
 const lastCalendarTimestamp = Date.parse("9999-12-31T23:59:59.999Z");
@@ -42,7 +43,7 @@ export function chestStackWeights(profile, unit, selected = null) {
 export function canChooseChestStack(session, exercise) {
   const actual = session.actual.exercises.find(row => row.exerciseId === exercise?.id);
   return session.status === "draft" && isChestPress(exercise) && actual?.sets.length === 0 &&
-    exercise.sets.every(set => (session.ui?.chestPress?.[set.id]?.phase ?? "ready") === "ready");
+    !pendingSets(session).some(entry => entry.exerciseId === exercise.id);
 }
 
 export function chooseChestStack(state, exerciseId, id) {
@@ -180,12 +181,7 @@ export function startChestSet(session, exercise, set, preferredUnit = "kg", now 
   if (["active","confirm"].includes(session.ui?.liveEffort?.phase)) return false;
   if (!canWrite(session, exercise, set) || entry.phase !== "ready" || !isTime(now) ||
       !isUnit(entry.unit) || chestWeightValue(entry.weight) == null) return false;
-  for (const [id, draft] of Object.entries(session.ui?.chestPress ?? {})) {
-    // The alternate manual logger may already have resolved an old station draft.
-    if (session.actual.exercises.some(item => item.sets.some(row => row.plannedSetId === id))) {
-      delete session.ui.chestPress[id];
-    } else if (draft.phase !== "ready") return false;
-  }
+  if (pendingSets(session).some(item => item.phase !== "ready" || item.setId === set.id && item.source === "live")) return false;
   if (session.timer?.kind === "rest") session.timer = skipTimer(session.timer, now);
   if (session.ui?.liveEffort?.setId === set.id && session.ui.liveEffort.phase === "ready") delete session.ui.liveEffort;
   return write(session, set, {...entry, phase: "active", startedAt: now});
@@ -213,6 +209,7 @@ export function saveChestSet(session, exercise, set) {
   const value = chestWeightValue(entry.weight);
   const reps = chestRepValue(entry.reps);
   if (!canWrite(session, exercise, set) || entry.phase !== "confirm" || value == null || reps == null) return false;
+  if (pendingSets(session).some(item => item.setId === set.id && item.source === "live")) return false;
   const load = {value, unit: entry.unit, basis: exercise.target?.basis ?? null};
   const original = session.snapshot.exercises.find(item => item.id === exercise.id);
   const differs = plan => (plan.reps && (reps < plan.reps.min || reps > plan.reps.max)) || loadDiffers(load, plan.target);
@@ -231,7 +228,7 @@ export function saveChestSet(session, exercise, set) {
 
 export function discardChestSet(session, exercise, set) {
   if (!canWrite(session, exercise, set) || !session.ui?.chestPress?.[set.id]) return false;
-  if (!actualSets(session, exercise).some(row => row.plannedSetId === set.id)) clearSetRest(session, set);
+  if (session.ui.chestPress[set.id].phase === "confirm" && !actualSets(session, exercise).some(row => row.plannedSetId === set.id)) clearSetRest(session, set);
   delete session.ui.chestPress[set.id];
   return true;
 }
