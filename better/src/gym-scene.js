@@ -1,6 +1,6 @@
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
 import { drawGymEquipment, equipmentAnchor } from "./gym-equipment.js";
-import { motionForExercise } from "./gym-motion.js";
+import { stationPresentation } from "./gym-motion.js";
 import { t } from "./i18n.js";
 
 // Renderer state describes only the camera and equipment, never the workout.
@@ -999,6 +999,7 @@ export function gymScene(options = {}) {
         const previous=this.location;
         const oldSetup=this.options?.equipmentSetup,oldFocus=this.options?.equipmentFocus,oldNext=this.options?.nextStationId;
         const oldRest=this.options?.restCue,oldFrom=this.options?.fromStationId;
+        const oldRoute=this.options?.route;
         const oldPhase=this.options?.phase, oldCue=this.options?.motionCue, oldExercise=this.options?.exerciseId;
         const oldPin=this.options?.plateIndex;
         const newStack=Object.hasOwn(options,"profileId") && this.options?.profileId !== options.profileId;
@@ -1007,20 +1008,33 @@ export function gymScene(options = {}) {
           this.pinTween={from:this.pinMotion?.row ?? oldPin ?? options.plateIndex, previous:oldPin, start:performance.now()};
         }
         this.options = {view:"station", ...this.options, ...options};
+        if ((oldRoute && oldRoute!==this.options.route) || (oldExercise && oldExercise!==this.options.exerciseId)) {
+          this.options={...this.options,motionCue:null,demo:false,demoPose:0};
+          this.cueStart=null;
+        }
         this.location=sceneLocation(this.options);
+        const {scene,motion}=stationPresentation(this.options,this.location.station?.id);
+        this.options=scene;
         this.dataset.gymView=this.options.view;
         this.dataset.gymRoom=this.location.room.id;
         this.dataset.gymStation=this.location.station?.id ?? "";
         const setup=this.options.equipmentSetup;
         this.dataset.equipmentFocus=String(!!this.options.equipmentFocus);
         this.dataset.equipmentProfile=setup?.profileId ?? "";
-        this.motion=this.options.view === "station" && this.location.station && this.options.exerciseId
-          ? motionForExercise(this.options.exerciseId,this.location.station.id) : null;
+        this.motion=motion;
+        this.dataset.illustration=this.options.demo ? this.options.exerciseId : "";
         this.dataset.motionFamily=this.motion?.family ?? "neutral";
-        const exerciseChanged=prior !== this.options.view || previous?.station !== this.location.station ||
+        const exerciseChanged=oldRoute!==this.options.route || prior !== this.options.view || previous?.station !== this.location.station ||
           previous?.room !== this.location.room || oldExercise !== this.options.exerciseId;
         const destinationChanged=exerciseChanged || !!oldFocus!==!!this.options.equipmentFocus ||
           !!this.options.equipmentFocus && (setup?.profileId!==oldSetup?.profileId || setup?.focusStack!==oldSetup?.focusStack);
+        if (exerciseChanged) {
+          this.cueStart=null;
+          for (const canvas of this.querySelectorAll("canvas[data-demonstrating]")) {
+            canvas.style.display="none";
+            delete canvas.dataset.demonstrating;
+          }
+        }
         if (destinationChanged || setup?.profileId!==oldSetup?.profileId) this.setupTween=null;
         else if(setup && oldSetup && JSON.stringify(setup)!==JSON.stringify(oldSetup) && !reducedMotion()) {
           this.setupTween={from:oldSetup,start:performance.now()};
@@ -1078,7 +1092,7 @@ export function gymScene(options = {}) {
             this.tween=null;
           }
           this.dataset.cameraMoving=String(!!this.tween);
-          const goal=this.options.phase === "active" ? 1 : 0;
+          const goal=this.options.demo && this.options.phase === "active" ? 1 : 0;
           const armTime=still || this.armFrom == null ? 1 : limit((now-this.armStart)/420,0,1);
           this.armPosition=goal+((this.armFrom ?? goal)-goal)*(1-armTime)**3;
           const easing=armTime<1 && this.armFrom!==goal;
@@ -1101,6 +1115,11 @@ export function gymScene(options = {}) {
           if(this.options.demo && this.cueStart==null) {
             this.armPosition=this.options.demoPose ?? 0;
             beltTravel=(this.options.demoPose ?? 0)*.33;
+          }
+          if (!this.options.demo) {
+            this.armPosition=0;
+            beltTravel=0;
+            state="ready";
           }
           this.dataset.motionState=state;
           this.pinMotion=null;
@@ -1195,6 +1214,10 @@ export function gymScene(options = {}) {
           }
           const paintOptions={...this.options,compositePress:floorPress,threeGym:threeGym?this.threeGym:null,threePress:threePress ? this.threePress : null,equipmentSetup:setup,adjustment,beltTravel,routeProgress,
             inclinePct:adjustment?.inclinePct ?? setup?.inclinePct ?? this.options.inclinePct,motion:this.motion,armPosition:this.armPosition,pinMotion:this.pinMotion};
+          if (!threeGym && !threePress && this.options.demo) {
+            this.cueStart=null;
+            paintOptions.armPosition=paintOptions.beltTravel=0;
+          }
           try{this.projection=draw(this.canvas,paintOptions,this.pose,this.location);}
           catch(error){if(!threeGym)throw error;this.gymFailed=true;this.threeGym.canvas.style.display="none";this.redraw();return;}
           this.setRenderer(threePress ? "three" : threeGym ? "three-gym" : "canvas");

@@ -50,8 +50,9 @@ export function replaySteps(session, language = activeLanguage()) {
       const title = exerciseName(plan,language);
       const pose = savedPose(plan,entry,result,station);
       if (station.id === "treadmill") pose.effortLabel = effortName(plan,ordinal,language);
-      const performed = result?.status === "completed" || result?.status === "modified";
-      pose.motionCue = performed ? session.id + "/" + plan.id + "/" + ordinal : null;
+      // Playback shows the recorded equipment settings. No simulated reps.
+      pose.route = "replay";
+      pose.motionCue = null;
       const samples = result?.plannedSetId ? recordedSamples(session.actual,result.plannedSetId,true) : [];
       steps.push({title, label:title + " · " + effortName(plan,ordinal,language), station, pose,
         detail:setLine(ordinal,result,plan,entry,true,language,samples)});

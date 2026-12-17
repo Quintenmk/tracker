@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
+import { previewExample } from "./motion-review.js";
 import { demoFamily } from "./demo-poses.js";
 import { gymScene } from "./gym-scene.js";
 import { stationForExercise } from "./gym-layout.js";
@@ -7,11 +8,19 @@ import { MUSCLE_PROFILES } from "./muscle-profiles.js";
 import { catalogueExerciseName, muscleEvidence, muscleNames } from "./similar-workouts.js";
 
 export function exerciseDemo(exerciseId) {
+  const profile=MUSCLE_PROFILES[exerciseId];
+  if (!profile) return h("p",{},t("No demonstration is available for this exercise.","此动作暂无示范。"));
+  const example=previewExample(exerciseId);
   const family=demoFamily(exerciseId);
-  if (!family) return h("p",{},t("No demonstration is available for this exercise.","此动作暂无示范。"));
   const station=stationForExercise(exerciseId);
-  const options={demo:true,demoFamily:family,view:"station",stationId:station.id,exerciseId,phase:"ready",motionCue:null,demoPose:0,demoView:"front"};
-  const scene=gymScene(options), profile=MUSCLE_PROFILES[exerciseId];
+  const visual = example && family && station?.id===example.stationId ? illustration(example,family) :
+    h("p",{className:"muted","data-text-guide":""},t("Written guide","文字指南"));
+  return h("figure",{className:"exercise-demo","data-exercise-demo":exerciseId},visual,guide(exerciseId,profile));
+}
+
+function illustration(example,family) {
+  const options={...example,demo:true,demoFamily:family,view:"station",phase:"ready",motionCue:null,demoPose:0,demoView:"front"};
+  const scene=gymScene(options);
   const update=change=>{Object.assign(options,change);scene.updateScene(options);};
   const button=(label,action,attrs={})=>h("button",{type:"button",onClick:action,...attrs},label);
   let sequence=0;
@@ -34,14 +43,21 @@ export function exerciseDemo(exerciseId) {
   }
   const status=h("p",{className:"demo-unavailable",hidden:true},t("3D preview is unavailable on this device.","当前设备无法显示三维示范。"));
   const controls=h("div",{className:"demo-controls",hidden:true},play,pose,turn,side);
-  scene.addEventListener("gym-renderer-change",()=>{
-    const available=["three","three-gym"].includes(scene.dataset.renderer);
-    status.hidden=available;
-    controls.hidden=!available;
-  });
-  return h("figure",{className:"exercise-demo","data-exercise-demo":exerciseId},scene,status,controls,
-    h("figcaption",{},profile?
-      [h("h3",{},catalogueExerciseName(exerciseId)),
+  function availability() {
+    const ready=!!scene.querySelector("canvas[data-demonstrating='"+example.exerciseId+"']") &&
+      ["three","three-gym"].includes(scene.dataset.renderer);
+    status.hidden=ready;
+    controls.hidden=!ready;
+    scene.style.visibility=ready?"":"hidden";
+  }
+  scene.addEventListener("gym-renderer-change",availability);
+  scene.addEventListener("gym-frame",availability);
+  const label=h("strong",{"data-illustration":""},t("Illustration · equipment may vary","示意图 · 实际器械可能不同"));
+  return [label,scene,status,controls];
+}
+
+function guide(exerciseId,profile) {
+  return h("figcaption",{},h("h3",{},catalogueExerciseName(exerciseId)),
        h("dl",{className:"demo-guidance"},
          h("dt",{},t("Setup","准备")), h("dd",{},t(...(profile.cues?.setup ?? profile.setup))),
          h("dt",{},t("Movement","动作")), h("dd",{},t(...(profile.cues?.movement ?? profile.difference))),
@@ -49,6 +65,5 @@ export function exerciseDemo(exerciseId) {
          profile.cues?.record && [h("dt",{},t("What to record","如何记录")),h("dd",{},t(...profile.cues.record))]),
        h("span",{className:"demo-primary"},t("Primary","主要肌群")+" · "+muscleNames(profile.primary)),
        profile.secondary?.length>0 && h("span",{className:"demo-support"},t("Supporting","辅助肌群")+" · "+muscleNames(profile.secondary)),
-       muscleEvidence(profile.sources)]
-      :t("Muscle targets have not been verified for this movement.","此动作的目标肌群尚未核实。")));
+       muscleEvidence(profile.sources));
 }

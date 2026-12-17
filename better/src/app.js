@@ -56,7 +56,6 @@ let workoutPlace;
 let workoutPose;
 let lastWorkoutStation;
 let lastWorkoutId;
-let previewSequence = 0;
 let focusedTower = null;
 let visibleExerciseId = null;
 let exploredPlace = {roomId: GYM_ROOMS[0].id, stationId: null};
@@ -943,7 +942,7 @@ function arrangeGym(surface) {
       {roomId: workoutPlace?.room ?? GYM_ROOMS[0].id, stationId: workoutPlace?.id ?? null};
     const showPose = surface === "log" || surface === "replay";
     const closeUp = Boolean(place.stationId) && (touring || showPose);
-    const options = {exerciseId:null, effortLabel:null, motionCue:null, inclinePct:null, equipmentSetup:null, equipmentFocus:false,
+    const options = {route:surface,demo:false,exerciseId:null, effortLabel:null, motionCue:null, inclinePct:null, equipmentSetup:null, equipmentFocus:false,
       plateIndex:null, plateCount:0, profileId:null, weights:[], pairedWeights:[], hasAddOn:false, addOnActive:false, unit:"kg",
       restCue:false, nextStationId:surface === "floor" ? workoutPlace?.id : null, phase:"ready", ...place,
       fromStationId:surface === "floor" ? lastWorkoutStation : null,
@@ -988,10 +987,7 @@ function show() {
   workoutPlace = null;
   workoutPose = null;
   const pages = {
-    lobby: () => renderGymGuide(state, exploredPlace, explore, (exerciseId, play) => {
-      exploredPlace = {...exploredPlace, exerciseId, motionCue: play ? ++previewSequence : null};
-      arrangeGym("lobby");
-    }, (exerciseId, selection) => {
+    lobby: () => renderGymGuide(state, exploredPlace, explore, (exerciseId, selection) => {
       const equipmentSetup = equipmentSceneSetup(exploredPlace.stationId, exerciseId, selection);
       exploredPlace = {...exploredPlace, exerciseId, selection, equipmentSetup,
         equipmentFocus:!!equipmentSetup && !!main.querySelector("[data-equipment-control][open]")};

@@ -1,3 +1,4 @@
+import { reviewedScene } from "./motion-review.js";
 import {GYM_STATIONS} from "./gym-layout.js";
 
 // These are illustrative setup poses. Their displacement never represents a
@@ -66,6 +67,14 @@ profile("stair-climb", "steps", [0,.8,0], "Frame the stair loop.", "Advance the 
 const lane = profile("track-3x400m track-4x400m outdoor-easy-20 track-run outdoor-run fitness-50m", "start-line", [0,.25,.4], "Frame the start line.", "Illuminate the start line.", "Clear the start signal.");
 profile("fitness-long-jump", "takeoff-line", [0,.24,.5], "Frame the takeoff line.", "Illuminate the takeoff strip.", "Clear the cue without placing a landing marker.");
 const neutral = Object.freeze({family:"neutral",framing:null,adjust:"Use the assigned station.", start:"Highlight the station.",finish:"Clear the highlight.",reduced:"Static station highlight."});
+
+// Equipment families also select the physical implement and frame its controls.
+// Their existence alone grants no permission to play a movement.
+export function stationPresentation(options,stationId) {
+  const scene=reviewedScene({...options,stationId});
+  return {scene, motion:scene.view==="station" && stationId && scene.exerciseId ?
+    motionForExercise(scene.exerciseId,stationId) : null};
+}
 
 export function motionForExercise(exerciseId, stationId) {
   if ((exerciseId === "fitness-1000m" || exerciseId === "1000m-run") && stationId === "track") return lane;

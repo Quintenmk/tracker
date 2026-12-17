@@ -1431,6 +1431,7 @@ export function renderLogger(session, actions) {
       }
     }
     actions.onStation(place || (showRun ? stationForExercise("run") : null), {
+      route:"station", demo:false, motionCue:null,
       exerciseId:exercise ? liveExerciseId(exercise) : null,
       effortLabel:exercise && currentSet ? effortName(exercise,currentSet.ordinal,undefined,exercise.setCount) : null,
       phase:here?.phase ?? "ready",

@@ -1,3 +1,4 @@
+import { reviewedScene } from "./motion-review.js";
 import * as T from "./three.js";
 import { GLTFLoader } from "./chest-stack-asset.js";
 import { mannequin } from "./three-mannequin.js";
@@ -177,6 +178,7 @@ export function chestRenderer(host) {
     }
   }
   function render(options,pose,station,width,height) {
+    options=reviewedScene({...options,stationId:station?.id},"three");
     const setup=options.equipmentSetup;
     floor=options.view==="floor";
     configured=!!setup; locked=["active","confirm"].includes(options.phase);
@@ -201,7 +203,7 @@ export function chestRenderer(host) {
     arms.forEach(arm=>arm.rotation.x=position*.26);
     frame.visible=!detail;
     model.position.set(station.x,0,station.z);
-    const showAthlete=!floor && !detail && (options.demo || options.motionCue!=null);
+    const showAthlete=!floor && !detail && options.demo;
     athlete.render(showAthlete?options.exerciseId:null,position,options.beltTravel);
     athlete.group.position.copy(model.position);
     canvas.dataset.demonstrating=showAthlete?options.exerciseId:"";

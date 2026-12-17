@@ -1,3 +1,4 @@
+import { motionPermission, reviewedScene } from "./motion-review.js";
 import * as T from "./three.js";
 import { drawGymEquipment } from "./gym-equipment.js";
 import { mannequin, stationBlock, stationTube } from "./three-mannequin.js";
@@ -85,19 +86,21 @@ export function gymRenderer(host) {
     }
   };
   function render(options,pose,station,width,height,stations,chestModel) {
-    const {armPosition:amount=0,beltTravel=0}=options;
-    const showActor=!options.equipmentFocus && options.exerciseId && (options.demo || options.motionCue!=null);
-    const useCrossover=options.demo && station?.id==="cable" && ["pec-cable","cable-rear-delt"].includes(options.exerciseId);
+    const candidate={...options,stationId:station?.id};
+    const useCrossover=motionPermission(candidate,"authored-cable").still;
     if(useCrossover && !crossoverRequested) {
       crossoverRequested=true;
       import("./three-crossover.js").then(({crossoverPreview})=>{
         if(disposed)return;
         crossover=crossoverPreview();model.add(crossover.group);
         previous=undefined;host.redraw();
-      }).catch(()=>{ /* The procedural preview remains available. */ });
+      }).catch(()=>{ if(!disposed) host.redraw(); });
     }
     if(crossover)crossover.group.visible=Boolean(useCrossover);
     const authored=Boolean(useCrossover && crossover);
+    options=reviewedScene(candidate,authored?"authored-cable":"three-gym");
+    const {armPosition:amount=0,beltTravel=0}=options;
+    const showActor=options.demo;
     const signature=JSON.stringify([stations.map(s=>s.id),station?.id,options.exerciseId,options.motion?.family,amount,beltTravel,
       options.equipmentSetup,options.equipmentFocus,options.adjustment,options.inclinePct,options.effortLabel,Boolean(showActor),authored]);
     if(signature!==previous) {

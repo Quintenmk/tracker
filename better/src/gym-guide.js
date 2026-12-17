@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
+import { previewExerciseButton } from "./station-editors.js";
 import { term } from "./terms.js";
 import { exerciseCatalog } from "./programs.js";
 import { GYM_ROOMS, stationForExercise } from "./gym-layout.js";
@@ -9,7 +10,7 @@ import { stationReferenceControls } from "./station-references.js";
 const label = item => t(item.name, item.zh);
 const nameOf = item => item.id.startsWith("custom-") ? item.name : term(item.name);
 
-export function renderGymGuide(state, location, navigate, preview, adjust) {
+export function renderGymGuide(state, location, navigate, adjust) {
   const room = GYM_ROOMS.find(item => item.id === location.roomId) ?? GYM_ROOMS[0];
   const station = room.stations.find(item => item.id === location.stationId);
   const catalog = exerciseCatalog(state);
@@ -55,8 +56,7 @@ export function renderGymGuide(state, location, navigate, preview, adjust) {
         t("View whole area", "查看整个区域")),
       exercises.length > 1 && picker,
       exercises.length > 0 && stationReferenceControls(picker.value,{}),
-      exercises.length > 0 && h("button", {type:"button", "data-preview-motion":"",
-        onClick:() => preview(picker.value, true)}, t("Preview movement", "预览动作示范")),
+      exercises.length > 0 && previewExerciseButton(picker.value,{"data-preview-guide":""}),
       exercises.length > 0 && renderEquipmentControl({stationId:station.id, exerciseId:picker.value,
         unit:state.settings.loadUnit, selection:location.selection, onChange:selection => adjust(picker.value, selection)})) :
       h("p", {className: "gym-guide-hint"}, t("Tap a station to look closer.", "点按器械可近距离查看。")),
