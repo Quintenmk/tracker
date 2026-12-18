@@ -46,7 +46,10 @@ export function rescheduleWorkout(state, id, date, laterDates = false) {
   const changing = laterDates && current.seriesId ? state.calendarSlots.filter(slot =>
     slot.seriesId === current.seriesId && slot.occurrence >= current.occurrence && !slot.sessionTransferId) : [current];
   const dates = changing.map(slot => offsetDate(dayTime(slot.date),shift));
-  changing.forEach((slot,index) => {slot.date = dates[index];});
+  changing.forEach((slot,index) => {
+    if(slot.date!==dates[index]) slot.originalDate ??= slot.date;
+    slot.date = dates[index];
+  });
 }
 
 export function removeScheduledWorkout(state, id) {
@@ -103,7 +106,8 @@ export function renderTrainingCalendar(state, {date,showDate,save,openWorkout,op
   const {start,end,slots,other} = calendarWeek(state,date);
   const today = localDate();
   const plans = listWorkouts(state).filter(plan => plan.items.length);
-  const choice = h("select",{required:true},plans.map(plan=>h("option",{value:plan.id},plan.name)));
+  const choice = h("select",{required:true},plans.map((plan,index)=>h("option",{value:plan.id},
+    plan.name+(plans.filter(p=>p.name===plan.name).length>1 ? " · "+t("Plan ","计划 ")+(index+1) : ""))));
   const first = dateInput(date);
   const weeks = h("input",{type:"number",inputMode:"numeric",value:"1",min:"1",max:"52",step:"1",required:true});
   const afterDate = when => ({refresh:false,after:() => showDate(when)});
@@ -127,12 +131,15 @@ export function renderTrainingCalendar(state, {date,showDate,save,openWorkout,op
     const input = dateInput(slot.date);
     const description = session ? status(session) + " · #" + session.number + " · " + session.trainingDate :
       plan.archived ? t("Plan archived","计划已归档") : slot.date < today ? t("No session logged","未记录训练") : t("Scheduled","已安排");
+    const sharing=slots.filter(row=>row.slot.date===slot.date);
+    const order=sharing.findIndex(row=>row.slot.id===slot.id)+1;
     const canOpen = session ? session.status !== "finished" : !plan.archived && plan.items.length;
     return h("article",{className:"card","data-calendar-slot":slot.id},
-      h("h3",{},session?.snapshot.workout?.name ?? plan.name),h("p",{className:"muted"},description),
+      h("h3",{},sharing.length>1 ? order+" / "+sharing.length+" · " : "",session?.snapshot.workout?.name ?? plan.name),
+      slot.originalDate && slot.originalDate!==slot.date && h("p",{},t("Originally scheduled ","原定 ")+slot.originalDate),h("p",{className:"muted"},description),
       slot.seriesId && h("p",{},t(`Occurrence ${slot.occurrence} of ${slot.weeks}`,`第 ${slot.occurrence} 次，共 ${slot.weeks} 次`)),
       canOpen && state.draft && state.draft !== session && h("p",{className:"muted"},
-        t("Opening this workout will pause your current session.","打开这次训练将暂停当前进行中的训练。")),
+        t("Opening this workout will pause ","打开这次训练将暂停 ")+(state.draft.snapshot.workout?.name ?? term(state.draft.day))+" · #"+state.draft.number),
       canOpen && button(session ? t("Resume scheduled workout","继续已安排的训练") : t("Start scheduled workout","开始已安排的训练"),
         () => openWorkout(slot.id),{className:"primary"}),
       session?.status === "finished" && openButton(session),

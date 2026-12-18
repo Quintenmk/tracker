@@ -46,7 +46,27 @@ export function canChooseChestStack(session, exercise) {
     !pendingSets(session).some(entry => entry.exerciseId === exercise.id);
 }
 
-export function chooseChestStack(state, exerciseId, id) {
+export function defaultChestStack(state) {
+  const inventory=state.gymInventory;
+  const gym=inventory?.gyms?.find(row=>row.id===inventory.activeId);
+  return gym?.chestStackId ?? state.settings.chestStackId;
+}
+
+export function rememberChestStack(state,exerciseId,expected,gymId) {
+  const session=state.draft;
+  const exercise=session?.snapshot.exercises.find(item=>item.id===exerciseId);
+  if (!exercise || !isChestPress(exercise) || !CHEST_STACK_IDS.includes(expected) ||
+      chestStackProfile(session,exercise).id!==expected) return false;
+  const inventory=state.gymInventory;
+  if ((inventory?.activeId ?? null)!==gymId) return false;
+  const gym=inventory?.gyms?.find(row=>row.id===gymId);
+  if (gymId && !gym) return false;
+  if (gym) gym.chestStackId=expected;
+  else state.settings.chestStackId=expected;
+  return true;
+}
+
+export function chooseChestStack(state, exerciseId, id,{remember=true}={}) {
   const session = state.draft;
   const exercise = session?.snapshot.exercises.find(item => item.id === exerciseId);
   if (!exercise || !canChooseChestStack(session, exercise) ||
@@ -63,12 +83,13 @@ export function chooseChestStack(state, exerciseId, id) {
     }
   }
   session.actual.exercises.find(item => item.exerciseId === exercise.id).chestStack = snapshotChestStack(exercise, id);
+  if (!remember) return true;
   if (id === "custom-step") delete state.settings.chestStackId;
   else state.settings.chestStackId = id;
   return true;
 }
 
-function pinValue(profile, row, useAddOn, unit) {
+export function pinValue(profile, row, useAddOn, unit) {
   if (!isUnit(unit) || !Number.isInteger(row) || typeof useAddOn !== "boolean" ||
       profile[unit][row] === undefined || (useAddOn && !profile.addOn)) return null;
   return Number((profile[unit][row] + (useAddOn ? profile.addOn[unit] : 0)).toFixed(2));
@@ -81,6 +102,14 @@ export function validChestStack(profile, exercise) {
   return ["kg","lb"].every(unit => Array.isArray(profile[unit]) && profile[unit].length === expected[unit].length &&
     profile[unit].every((n, i) => n === expected[unit][i]) && profile.addOn?.[unit] === expected.addOn?.[unit]) &&
     (expected.addOn !== null || profile.addOn === null) && profile.stepKg === expected.stepKg;
+}
+
+export function pinMarkings(pin) {
+  if (!pin || !CHEST_STACK_IDS.includes(pin.profileId)) return null;
+  const profile=snapshotChestStack({},pin.profileId);
+  const kg=pinValue(profile,pin.row,pin.addOn,"kg");
+  const lb=pinValue(profile,pin.row,pin.addOn,"lb");
+  return kg===null || lb===null ? null : {kg,lb};
 }
 
 export function validChestPin(pin, profile, load) {
@@ -224,6 +253,7 @@ export function saveChestSet(session, exercise, set) {
     ...(!entry.uncertain && {timing: {startAt: new Date(entry.startedAt).toISOString(), endAt: new Date(entry.finishedAt).toISOString(),
       source: "device-timer"}}),
   });
+  session.ui.recentResult={setId:set.id};
   delete session.ui.chestPress[set.id];
   return true;
 }

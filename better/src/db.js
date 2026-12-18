@@ -7,6 +7,9 @@ const ACTIVE = "active";
 const SPLIT = 2;
 // v3 retains the v2 layout. Older code cannot review the new per-set drafts.
 const REVIEW_ENTRIES = 3;
+// v4 keeps both records intact. Previous writers cannot validate a frozen
+// comparison after the workout it cites has had a date correction.
+const AUDITED_DATES = 4;
 
 export class StaleStateError extends Error {
   constructor() {
@@ -33,7 +36,7 @@ function putState(store,record) {
 
 function connect(recovery=false) {
   return new Promise((resolve,reject)=>{
-    const schema=isBetterEdition()?REVIEW_ENTRIES:1;
+    const schema=isBetterEdition()?AUDITED_DATES:1;
     const request=recovery ? indexedDB.open(databaseName()) : indexedDB.open(databaseName(),schema);
     let blocked=false;
     request.onupgradeneeded=event=>{
@@ -57,7 +60,7 @@ function connect(recovery=false) {
     request.onsuccess=()=>{
       const db=request.result;
       if (blocked) { db.close(); return; }
-      if (recovery && ![1,SPLIT,REVIEW_ENTRIES].includes(db.version)) {
+      if (recovery && ![1,SPLIT,REVIEW_ENTRIES,AUDITED_DATES].includes(db.version)) {
         db.close();
         reject(new Error("Open this backup with the newer Tracker version."));
         return;

@@ -415,6 +415,7 @@ function loadClassifier(state) {
       const profiles=station ? equipmentProfiles(station.id,movement.id) ?? [] : [];
       profile=id ? profiles.find(p=>p.id===id) : profiles.find(p=>p.model===set.equipmentModel);
       if (!profile || ["manual","reference"].includes(profile.id) ||
+        profile.kind==="stack" && !set.chestPin && set.equipmentSelection?.value==null ||
         set.equipmentModel && profile.model!==set.equipmentModel ||
         set.chestPin?.profileId && set.chestPin.profileId!==profile.id) return excluded("unknown","model");
       model=profile.model;

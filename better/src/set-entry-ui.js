@@ -8,12 +8,13 @@ import { pendingSets, PendingSetError } from "./pending-sets.js";
 import { exerciseName, targetText, blockFields, isMeasuredBlock, testVenueChoices } from "./format.js";
 import { liveExerciseId, liveKeys, liveNumber, repDetails } from "./live-effort.js";
 import { fieldLabels } from "./live-station.js";
-import { isChestPress } from "./chest-press.js";
+import { isChestPress, pinMarkings } from "./chest-press.js";
 import { stationForExercise } from "./gym-layout.js";
+import { equipmentProfile } from "./equipment-profiles.js";
 import { renderEquipmentControl } from "./equipment-control.js";
-import { equipmentSceneSetup } from "./equipment-selection.js";
+import { equipmentSceneSetup, isDualCableSetup, switchPinUnit } from "./equipment-selection.js";
 import { previewExerciseButton,repTargetButton,weightTargetButton,stationDialog } from "./station-editors.js";
-import { stationPreviousSets,stationReferenceControls } from "./station-references.js";
+import { settingGuide,stationPreviousSets,stationReferenceControls } from "./station-references.js";
 import { adjustTimer, clockText, primeTimerAudio, skipTimer, watchTimer } from "./timer.js";
 
 const btn=(label,onClick,props={})=>h("button",{type:"button",onClick,...props},label);
@@ -226,7 +227,8 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
       if (draft.ui?.endedExercises) draft.ui.endedExercises=draft.ui.endedExercises.filter(id=>id!==original.id);
       visitSet(draft,original.id,missing.id,route);
     })));
-    if (next) root.append(btn(t("Next · ","下一个 · ")+exerciseName(next),()=>visit(next,null,"list"),{className:"primary full","data-next-exercise":""}));
+    if (next) root.append(btn(t("Next · ","下一个 · ")+(session.snapshot.exercises.filter(row=>exerciseName(row)===exerciseName(next)).length>1 ?
+      (session.snapshot.exercises.indexOf(next)+1)+". ":"")+exerciseName(next),()=>visit(next,null,"list"),{className:"primary full","data-next-exercise":""}));
     root.append(reviewed,records());
     return {root};
   }
@@ -304,6 +306,7 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   if (exact) guardAction(exact,()=>prepare("planned"),commit);
   function stage() {
     changed=true;
+    refreshSetting();
     manual.hidden=false;
     const copy=structuredClone(raw);
     paint();
@@ -323,20 +326,93 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
     stage();
   }
   const station=stationForExercise(plan);
-  const equipment=!compact && renderEquipmentControl({stationId:station.id,exerciseId:id,selection:raw.equipmentSelection,unit:raw.unit,
+  // Chest pins are bound to the fitted stack and shared with Move pin.
+  // The generic machine picker must not select a different profile for a row.
+  const chest=isChestPress(plan) && !plan.plannedName;
+  let priorSetup,emptyBeforeSetup;
+  const undoSetting=btn(t("Undo setup change","撤销器械设置更改"),()=>{
+    if (!priorSetup) return;
+    if(emptyBeforeSetup) {
+      priorSetup=null;
+      actions.update(draft=>requireChange(discardEntry(draft,address)));
+      return;
+    }
+    const restore=priorSetup;
+    priorSetup=null;
+    for(const key of Object.keys(raw)) delete raw[key];
+    Object.assign(raw,restore);
+    syncInputs();stage();
+  },{"data-undo-setup":"",hidden:true});
+  const equipment=!compact && !chest && renderEquipmentControl({stationId:station.id,exerciseId:id,selection:raw.equipmentSelection,unit:raw.unit,
     onChange:selection=>{
+      const before=structuredClone(raw);
       if (!stageEquipment(plan,raw,selection)) return;
+      emptyBeforeSetup=!changed;
+      priorSetup=before;
       syncInputs();
-      actions.previewEquipment?.(selection ? equipmentSceneSetup(station.id,id,selection) : null);
       stage();
     }});
   const grid=h("div",{className:"entry-grid"});
   const fields=isMeasuredBlock(plan) ? blockFields(plan,raw).map(({key,label})=>[key,t(...label)]) :
     liveKeys(plan).map(key=>[key,t(...fieldLabels[key])]);
   const details=h("details",{className:"entry-details"},h("summary",{},t("More options","更多选项")));
+  const basisCaption=h("small",{className:"basis","data-entry-basis":""});
+  const readout=h("small",{className:"equipment-reading","data-entry-setting":""});
+  const settingHelp=settingGuide(plan);
+  let basisChoice;
+  let previousSelection;
+  const manualEquipment=btn(t("Different machine · exact entry","其他器械 · 手动输入"),()=>{
+    emptyBeforeSetup=!changed;
+    priorSetup=structuredClone(raw);
+    if (raw.equipmentSelection) stageEquipment(plan,raw,null);
+    delete raw.loadBasis;
+    delete raw.chestPin;
+    for (const key of ["load","assistanceKg"]) delete raw.fields[key];
+    raw.changed=true;
+    syncInputs();stage();
+    (inputs.get("load") ?? inputs.get("assistanceKg"))?.focus();
+  },{"data-exact-entry":""});
+  function refreshSetting() {
+    const selection=raw.equipmentSelection;
+    undoSetting.hidden=!priorSetup;
+    if (equipment) {
+      equipment.syncSelection(selection);
+      const identity=JSON.stringify(selection ?? null);
+      if (identity!==previousSelection && route==="station")
+        actions.previewEquipment?.(selection?equipmentSceneSetup(station.id,id,selection):null);
+      previousSelection=identity;
+    }
+    const dual=isDualCableSetup(id,selection);
+    const pin=pinMarkings(raw.chestPin);
+    const marked=selection?.value;
+    const value=a=>a==null?t("Not recorded","未记录"):a+" "+term(selection.unit);
+    const basis=raw.loadBasis ?? plan.target?.basis;
+    basisCaption.textContent=term(basis);
+    if(basisChoice) basisChoice.value=basis;
+    readout.textContent=pin ? pin.lb+" "+term("lb")+" / "+pin.kg+" "+term("kg") :
+      dual ? t("Stack 1","配重塔 1")+" · "+value(marked)+" / "+t("Stack 2","配重塔 2")+" · "+value(selection.secondStack?.value) :
+      plan.kind==="assisted" && marked!=null ? t("Marked assistance","辅助刻度")+" · "+value(marked) :
+      chest && raw.fields.load?.trim() ? t("Exact value, setup unconfirmed","手动数值，器械设置未确认") : "";
+    readout.hidden=!readout.textContent;
+    manualEquipment.hidden=compact || !((chest && (rows.length || pin)) || selection && (inputs.has("load") || inputs.has("assistanceKg")));
+    if (inputs.has("load")) inputs.get("load").disabled=dual;
+  }
   const units=side=>select(raw.sideUnits?.[side] ?? raw.unit,["kg","lb"].map(unit=>[unit,term(unit)]),value=>{
-    changeEntryField(plan,raw,side || "unit",value);
-    stage();
+    priorSetup=undefined;
+    if (!side && raw.chestPin) {
+      const pin=raw.chestPin;
+      requireChange(stagePin(session,original,raw,pin.row,pin.addOn,value));
+      pickPin?.(raw.fields.load,raw.unit,raw.chestPin);
+    } else if (!side && raw.equipmentSelection) {
+      const profile=equipmentProfile(station.id,id,raw.equipmentSelection.profileId);
+      const selection=switchPinUnit(profile,raw.equipmentSelection,value);
+      if (selection) stageEquipment(plan,raw,selection);
+      else {
+        stageEquipment(plan,raw,null);
+        changeEntryField(plan,raw,"unit",value);
+      }
+    } else changeEntryField(plan,raw,side || "unit",value);
+    syncInputs();stage();
   },{"data-unit":side ?? "","aria-label":t("Unit","单位")});
   for (const [key,label] of fields) {
     const load=key.toLowerCase().endsWith("load");
@@ -348,6 +424,7 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
       "data-entry-field":key,"data-live-field":key,...(key==="reps" && compact && {"data-station-reps":""}),
       onCompositionstart(){composing=true;paint();},onCompositionend(){composing=false;paint();},
       onInput(event){
+        priorSetup=undefined;
         changeEntryField(plan,raw,key,event.target.value);
         if (key==="load" && compact) pickPin?.(raw.fields.load,raw.unit);
         stage();
@@ -359,13 +436,17 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   }
   if (plan.target?.basis && liveKeys(plan).includes("load")) {
     const basis=plan.target.basis;
-    const choices=[...new Set([basis,raw.loadBasis,...(["total with bar","added plates","total","plate load"].includes(basis) ?
-      ["total with bar","added plates"] : [])].filter(Boolean))];
-    if (choices.length>1) details.append(field(t("Weight refers to","重量指"),select(raw.loadBasis ?? basis,choices.map(v=>[v,term(v)]),value=>{
-      changeEntryField(plan,raw,"loadBasis",value);stage();
-    })));
-    grid.append(h("small",{className:"basis"},term(raw.loadBasis ?? basis)));
+    const choices=[...new Set([basis,raw.loadBasis,...(["barbell total","total with bar","added plates","total","plate load"].includes(basis) ?
+      ["barbell total","added plates"] : [])].filter(Boolean))];
+    if (choices.length>1) {
+      basisChoice=select(raw.loadBasis ?? basis,choices.map(v=>[v,term(v)]),value=>{
+        changeEntryField(plan,raw,"loadBasis",value);stage();
+      });
+      details.append(field(t("Weight refers to","重量指"),basisChoice));
+    }
+    grid.append(basisCaption);
   }
+  grid.append(readout);
   const extra=h("div",{className:"entry-extra"});
   function more() {
     extra.replaceChildren();
@@ -450,10 +531,17 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   }})),checkbox(t("Stopped early","提前结束"),"stoppedEarly"));
   if (!correcting && plan.restS?.min>0) details.append(checkbox(t("Already rested","已完成休息"),"alreadyRested"));
   manual.append(grid);
+  if (!compact && settingHelp) manual.append(settingHelp);
+  if (!compact) manual.append(manualEquipment,undoSetting);
+  manual.addEventListener("input",()=>{priorSetup=null;undoSetting.hidden=true;},true);
+  details.addEventListener("input",()=>{priorSetup=null;undoSetting.hidden=true;},true);
+  refreshSetting();
   if (prior?.load && plan.target && prior.exercise===plan.name && prior.load.basis===plan.target.basis && inputs.has("load") && !correcting) {
     const old=prior.load;
     manual.append(btn(t("Use previous load only","仅使用上一组重量")+" · "+old.value+" "+term(old.unit),()=>{
+      if(raw.equipmentSelection) stageEquipment(plan,raw,null);
       chooseWeight(String(old.value),old.unit,prior.chestPin?.row,prior.chestPin?.addOn);
+      pickPin?.(raw.fields.load,raw.unit,raw.chestPin);
       inputs.get("reps")?.focus();
     },{"data-use-load":""}));
   }

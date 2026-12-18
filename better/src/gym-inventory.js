@@ -1,4 +1,6 @@
-import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
+import {CHEST_STACK_IDS} from "./chest-press.js";
+import {chestStackName} from "./terms.js";
+import { GYM_ROOMS, GYM_STATIONS, stationForExercise } from "./gym-layout.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 
@@ -20,13 +22,43 @@ export function validGymInventory(inventory) {
     && inventory.gyms.every(gym => gym && typeof gym.id === "string" && idPattern.test(gym.id)
       && typeof gym.name === "string" && gym.name === gym.name.trim() && gym.name.length > 0 && gym.name.length <= 80
       && Array.isArray(gym.stations) && unique(gym.stations) && gym.stations.every(id => stations.has(id))
+      && (gym.retired===undefined || typeof gym.retired==="boolean")
+      && (gym.chestStackId===undefined || CHEST_STACK_IDS.includes(gym.chestStackId))
       && (gym.barKit == null || validKit(gym.barKit)))
-    && unique(inventory.gyms.map(gym=>gym.id))
-    && (inventory.activeId === null || inventory.gyms.some(gym=>gym.id === inventory.activeId));
+    && unique(inventory.gyms.filter(gym=>!gym.retired).map(gym=>gym.id))
+    && (inventory.activeId === null || inventory.gyms.some(gym=>!gym.retired && gym.id === inventory.activeId));
 }
 
 export function activeGymInventory(state) {
-  return state.gymInventory?.gyms.find(gym=>gym.id === state.gymInventory.activeId) ?? null;
+  return state.gymInventory?.gyms.find(gym=>!gym.retired && gym.id === state.gymInventory.activeId) ?? null;
+}
+
+export function copyGym(state,id) {
+  const inventory=state.gymInventory;
+  const gym=inventory?.gyms.find(row=>row.id===id && !row.retired);
+  if (!gym || inventory.gyms.length>=50) throw new RangeError(t("Check the gym inventory (up to 50 gyms).","请检查健身房清单（最多 50 个）。"));
+  const duplicate=structuredClone(gym);
+  duplicate.id="gym-"+crypto.randomUUID();
+  const suffix=t(" (copy)","（副本）");
+  duplicate.name=gym.name.slice(0,80-suffix.length).replace(/[\uD800-\uDBFF]$/,"").trimEnd()+suffix;
+  inventory.gyms.push(duplicate);
+  inventory.activeId=duplicate.id;
+}
+
+export function setGymRetired(state,id,retired) {
+  const inventory=state.gymInventory;
+  const gym=inventory?.gyms.find(row=>row.id===id);
+  if (!gym) throw new RangeError(t("Gym unavailable.","该健身房不可用。"));
+  if (retired) {
+    gym.retired=true;
+    if (inventory.activeId===gym.id) inventory.activeId=null;
+  } else delete gym.retired;
+}
+
+export function unavailableStations(state,plan) {
+  const gym=activeGymInventory(state);
+  if (!gym) return [];
+  return [...new Set(plan.items.map(item=>stationForExercise(item.catalogId)).filter(station=>!gym.stations.includes(station.id)))];
 }
 
 // Each transition adds available pairs of one size in hundredths of the selected unit.
@@ -113,6 +145,7 @@ export function renderGymInventory(state,save) {
       button(t("Save and use gym","保存并使用此健身房"),()=>{
         const record={id:gym?.id ?? "gym-"+crypto.randomUUID(),name:name.value.trim(),
           stations:[...checks].filter(([,input])=>input.checked).map(([id])=>id)};
+        if (gym?.chestStackId) record.chestStackId=gym.chestStackId;
         if (!record.name) {notice.textContent=t("Enter a gym name.","请输入健身房名称。");name.focus();return;}
         if (bar.value || rows.size) {
           record.barKit={unit:units.value,bar:bar.valueAsNumber,plates:[...rows.values()].map(({mass,pairs})=>({mass:mass.valueAsNumber,pairs:pairs.valueAsNumber}))};
@@ -132,6 +165,18 @@ export function renderGymInventory(state,save) {
   return h("section",{className:"card","data-gyms":""},h("h2",{},t("My gyms","我的健身房")),
     inventory.gyms.length>0 && field(t("Current gym","当前健身房"),select),
     active && h("p",{},t("Available stations","可用训练站")+" · "+active.stations.length),
-    active?.barKit && calculator(active.barKit),h("div",{className:"buttons"},
-      button(t("Add gym","添加健身房"),()=>edit(null)),active && button(t("Edit gym","编辑健身房"),()=>edit(active))),form);
+    active?.chestStackId && h("div",{},h("p",{},t("Chest press for new workouts","新训练的推胸机设置")+" · "+chestStackName(active.chestStackId)),
+      button(t("Forget gym setup","清除此健身房的设置"),()=>save(next=>{
+        const gym=next.gymInventory?.gyms.find(row=>row.id===active.id);
+        if (gym) delete gym.chestStackId;
+      }))),
+    active?.barKit ? calculator(active.barKit) : h("p",{className:"muted"},t("For plate calculations, choose a gym and save its empty bar weight and available plate pairs.",
+      "如需计算杠铃片，请选择健身房并保存空杆重量和可用杠铃片对数。")),
+    h("div",{className:"buttons"},
+      button(t("Add gym","添加健身房"),()=>edit(null)),active && button(t("Edit gym","编辑健身房"),()=>edit(active)),
+      active && inventory.gyms.length<50 && button(t("Copy gym","复制健身房"),()=>save(next=>copyGym(next,active.id))),
+      active && button(t("Retire gym","停用健身房"),()=>save(next=>setGymRetired(next,active.id,true)))),
+    form,inventory.gyms.some(gym=>gym.retired) && h("details",{},h("summary",{},t("Retired gyms","已停用的健身房")),
+      inventory.gyms.filter(gym=>gym.retired).map(gym=>button(t("Restore gym","恢复健身房")+" · "+gym.name,
+        ()=>save(next=>setGymRetired(next,gym.id,false))))));
 }

@@ -62,6 +62,13 @@ export function renderEquipmentControl({stationId, exerciseId, selection, unit =
     if (field) controls.querySelector('[data-equipment-field="' + field + '"]')?.focus({preventScroll:true});
     onChange(next && structuredClone(next));
   }
+  // A typed correction can withdraw a staged pin without selecting another
+  // row. Refresh the visual control without emitting a second edit.
+  details.syncSelection=next=>{
+    if (JSON.stringify(current)===JSON.stringify(next ?? null)) return;
+    current=next && validEquipmentSelection(stationId,exerciseId,next) ? structuredClone(next) : null;
+    paint();
+  };
   function change(key, value) {
     const next = {...current};
     if (value === undefined) delete next[key];
@@ -92,7 +99,9 @@ export function renderEquipmentControl({stationId, exerciseId, selection, unit =
       t("Total plates added","所加杠铃片总重") + " (" + u + ")", "value",current.value,value => {
         update({...base(p.id), ...(value === undefined ? {} : {value})});
       });
-    const breakdown = h("details", {className:"plate-breakdown"}, h("summary", {},t("Load individual plates","逐片添加杠铃片")));
+    const breakdown = h("details", {className:"plate-breakdown"}, h("summary", {},t("Load individual plates","逐片添加杠铃片")),
+      h("p",{className:"muted"},t("Count every plate on both sides. The drawing is illustrative. This records the total, without assigning sleeves.",
+        "请计入两侧所有杠铃片。图示仅供参考。记录总数，不分配到两侧。")));
     function add(mark) {
       if (!Number.isFinite(mark) || mark <= 0) return;
       const plates = structuredClone(current.plates ?? []);
@@ -146,7 +155,9 @@ export function renderEquipmentControl({stationId, exerciseId, selection, unit =
       const dual = supportsSecondStack(p,exerciseId);
       const basis = dual ? t("Stack 1","配重塔 1") : p.kind === "dumbbells" ? t("Per dumbbell","每只哑铃") :
         stationId === "assisted-pull-up" ? t("Assistance pin","辅助配重插销") : t("Weight pin","配重插销");
-      const markings = [["",t("Choose a marking","选择刻度")],...p[u].map((n,i) => [i,n+" "+u])];
+      const other=u==="lb"?"kg":"lb";
+      const markings = [["",t("Choose a marking","选择刻度")],...p[u].map((n,i) =>
+        [i,n+" "+u+(p.kind==="stack" && p[other]?.[i]!=null ? " / "+p[other][i]+" "+other : "")])];
       controls.append(choice(basis,"row",markings,current.row,n => pickRow(n === "" ? null : Number(n))));
       if (dual) controls.append(choice(t("Stack 2","配重塔 2"),"second-row",markings,current.secondStack?.row,
         n => pickRow(n === "" ? null : Number(n),2)));
@@ -154,6 +165,9 @@ export function renderEquipmentControl({stationId, exerciseId, selection, unit =
         const choices = p.addOns.flatMap((addon,i) => equipmentLoad(p,u,current.row,i) == null ? [] : [[i,"+" + addon[u] + " " + u]]);
         controls.append(choice(t("Fine adjustment","微调配重"),"trim",choices,current.addOnIndex ?? 0,n => pickRow(current.row,1,Number(n))));
       }
+      if (dual) controls.append(h("output",{className:"equipment-reading","data-tower-reading":""},
+        [current.value,current.secondStack?.value].map((value,index)=>t("Stack ","配重塔 ")+(index+1)+" · "+
+          (value==null?t("Not recorded","未记录"):value+" "+u)).join(" / ")));
       if (!dual && current.value != null) controls.append(h("output",{className:"equipment-reading"},current.value+" "+u));
     }
     if (["plates","barbell"].includes(p.kind)) controls.append(...showPlates(p));

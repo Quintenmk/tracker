@@ -57,7 +57,7 @@ export function readableArchive(state,language=activeLanguage()) {
   return '<!doctype html><html lang="'+(language==="zh-CN"?"zh-CN":"en")+'"><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'+
     "<title>"+title+"</title><style>body{font:1rem/1.5 system-ui,sans-serif;max-width:52rem;margin:auto;padding:1.2rem;color:#182522;background:#fff}h2,h3,h4{margin-bottom:.4rem}p,ul{margin:.4rem 0}article{border-top:1px solid #71807a;margin-top:2rem;padding-top:1rem}li,p,summary,h2{overflow-wrap:anywhere;white-space:pre-wrap}a{color:#145c49}summary{cursor:pointer}@media print{article{break-before:page}a[href='#contents']{display:none}}</style>"+
-    '<main><h1>'+title+'</h1><nav id="contents" aria-label="'+title+'"><h2>'+tr("Workout index","训练目录")+"</h2>"+
+    '<main><h1>'+title+'</h1><p>'+tr("Private workout history. Keep this file safe. Restore from a separate JSON backup.","私人训练历史。请妥善保管此文件。恢复数据需要单独的 JSON 备份。")+'</p><nav id="contents" aria-label="'+title+'"><h2>'+tr("Workout index","训练目录")+"</h2>"+
     (entries.length ? "<ol>"+entries.map((entry,i)=>'<li><a href="#workout-'+i+'">'+label(entry)+"</a></li>").join("")+"</ol>"
       : "<p>"+tr("No workouts recorded.","暂无训练记录。")+"</p>")+"</nav>"+calendar+sections.join("\n")+"</main></html>";
 }

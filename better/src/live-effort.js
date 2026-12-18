@@ -198,20 +198,21 @@ export function setEquipment(plan, effort, selection) {
   if (selection != null && !validEquipmentSelection(...context,selection)) return false;
   const old = effort.equipmentSelection && equipmentMeasurement(...context,effort.equipmentSelection);
   for (const key of Object.keys(selectedNumbers(plan,old))) delete effort.fields[key];
-  if (old && old.profileId !== selection?.profileId) {
+  if ((old || selection) && old?.profileId !== selection?.profileId) {
     for (const key of ["load","leftLoad","rightLoad","assistanceKg","heightCm","inclinePct","speedKmh"]) delete effort.fields[key];
     delete effort.sideUnits;
     delete effort.loadBasis;
   }
   if (!selection) {
     delete effort.equipmentSelection;
-    if (old?.value != null) delete effort.loadBasis;
+    if (old) delete effort.loadBasis;
     return true;
   }
   const measurement = equipmentMeasurement(...context,selection);
   effort.equipmentSelection = structuredClone(selection);
   const nums = selectedNumbers(plan,measurement);
-  if (nums.load != null) effort.unit = measurement.unit;
+  if (nums.load != null || measurement.supportsSecondStack) effort.unit = measurement.unit;
+  if (measurement.supportsSecondStack && nums.load==null) delete effort.fields.load;
   if (liveKeys(plan).includes("load")) effort.loadBasis = setupBasis(measurement) ?? null;
   for (const [key,value] of Object.entries(nums)) effort.fields[key] = String(value);
   return true;
@@ -222,7 +223,8 @@ function withdrawConflictingSetting(plan, effort, key, value) {
   if (!sel) return;
   const setup = equipmentMeasurement(...selectionContext(plan,effort),sel);
   const related = selectedNumbers(plan,setup);
-  const changed = related[key] != null && related[key] !== liveNumber(value,false,key === "inclinePct") ||
+  const changed = setup?.supportsSecondStack && ["load","unit","loadBasis"].includes(key) ||
+    related[key] != null && related[key] !== liveNumber(value,false,key === "inclinePct") ||
     key === "unit" && related.load != null && setup.unit !== value ||
     key === "loadBasis" && related.load != null && setupBasis(setup) !== value;
   if (!changed) return;
@@ -374,6 +376,7 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
     if (plan.kind === "hold") entry.formConfirmation = null;
     if (plan.kind === "jumps") entry.landingConfirmation = null;
     entry.sets.push(result);
+    session.ui.recentResult={setId:set.id};
     delete session.ui.liveEffort;
     return true;
   } else return false;

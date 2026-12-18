@@ -1,4 +1,4 @@
-import { chestStackProfile, isChestPress, validChestPin } from "./chest-press.js";
+import { chestStackProfile, isChestPress, validChestPin, pinValue, pinMarkings } from "./chest-press.js";
 import { effectiveExercise } from "./exercise-swaps.js";
 import { isDualCableSetup } from "./equipment-selection.js";
 import { completeMeasuredResult, isMeasuredBlock } from "./format.js";
@@ -100,7 +100,7 @@ export function stageEquipment(plan,raw,selection) {
 export function stagePin(session,plan,raw,row,addOn=false,unit=raw.unit) {
   if (!isChestPress(plan) || plan.plannedName || !["kg","lb"].includes(unit)) return false;
   const profile=chestStackProfile(session,plan);
-  const value=Number((profile[unit][row]+(addOn ? profile.addOn?.[unit] : 0)).toFixed(2));
+  const value=pinValue(profile,row,addOn,unit);
   const pin={profileId:profile.id,row,addOn};
   if (!validChestPin(pin,profile,{unit,value})) return false;
   delete raw.equipmentSelection;
@@ -205,8 +205,14 @@ export function resultCaption(result) {
     const {value,secondStack,unit}=result.equipmentSelection;
     shown.push([value ?? "—",secondStack?.value ?? "—"].join(" / ")+" "+term(unit),count(result.reps));
   } else shown.push(pair(result));
-  if (result.chestPin) shown.push(t("Pin ","插销 ")+(result.chestPin.row+1)+(result.chestPin.addOn ? t(" + add-on"," + 附加配重") : ""));
-  if (result.equipmentSelection?.addOn) shown.push(t("Add-on","附加配重"));
+  if (result.chestPin) {
+    const pair=pinMarkings(result.chestPin);
+    shown.push(t("Pin ","插销 ")+(result.chestPin.row+1)+(result.chestPin.addOn ? t(" + add-on"," + 附加配重") : ""));
+    if (pair) shown.push(pair.lb+" "+term("lb")+" / "+pair.kg+" "+term("kg"));
+  }
+  if (result.equipmentSelection?.addOnIndex>0) shown.push(t("Add-on","附加配重"));
+  if (result.assistanceKg!=null && result.equipmentSelection?.unit==="lb" && result.equipmentSelection.value!=null)
+    shown.push(t("Marked ","标记 ")+result.equipmentSelection.value+" "+term("lb"));
   if (result.assistanceKg!=null) shown.push(t("Assistance ","辅助重量 ")+result.assistanceKg+" "+term("kg"));
   for (const [key,unit] of [["heightCm","cm"],["distanceCm","cm"],["distanceM","m"],["holdS","s"],["elapsedS","s"],
     ["loweringS","s"],["speedKmh","km/h"],["inclinePct","%"],["strictReps","reps"]]) {
@@ -302,6 +308,7 @@ export function commitSet(session,command,settings={},activatedAt=Date.now()) {
     startSetRest(session,plan,slot,activatedAt);
   const ui=session.ui ??= {};
   delete ui.swapUndo;
+  ui.recentResult={setId:slot.id};
   if (existing) delete ui.lastLog;
   else {
     ui.lastLog={address:{...command.address},key:JSON.stringify(result),dependencies:undoDependencies(session,{original,plan,entry})};
@@ -329,6 +336,7 @@ export function undoSet(session,address) {
   entry.sets.splice(entry.sets.indexOf(existing),1);
   clearSetRest(session,slot);
   delete session.ui.lastLog;
+  delete session.ui.recentResult;
   session.cursor={view:"exercise",exerciseId:original.id,setIndex:original.sets.indexOf(slot)};
   return true;
 }

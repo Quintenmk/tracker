@@ -1,3 +1,4 @@
+import { countSummary } from "./today.js";
 import { visitSet } from "./set-entry-ui.js";
 import { setEvidence } from "./set-entry.js";
 import { h } from "./dom.js";
@@ -60,21 +61,22 @@ export function sessionOverview(session, {update, resume, finish, pause, cancel}
   const pending = pendingSets(session);
   return h("section",{className:"stack session-overview"},
     h("h1",{},t("Workout overview","训练概览")), h("h2",{},session.snapshot.workout?.name ?? term(session.day)),
+    h("p",{className:"muted","data-overview-counts":""},countSummary(session)),
     h("button",{type:"button",className:"primary",onClick:resume},t("Resume workout","继续训练")),
     session.snapshot.run.mode !== "none" && h("details",{className:"card"},h("summary",{},t("Run","跑步")),
       h("button",{type:"button",onClick:() => update(draft => { draft.cursor = {view:"run"}; }, {after:resume})},t("Open run log","打开跑步记录"))),
-    session.snapshot.exercises.map(original => {
+    session.snapshot.exercises.map((original,position) => {
       const entry = session.actual.exercises.find(item => item.exerciseId === original.id);
       const next = original.sets.find(slot => !entry?.sets.some(set => set.plannedSetId === slot.id)) ?? original.sets.at(-1);
       const current = effectiveExercise(session,original,next?.id);
-      return h("details",{className:"card overview-exercise","data-overview-id":"exercise:"+original.id}, h("summary",{},exerciseName(current)),
+      return h("details",{className:"card overview-exercise","data-overview-id":"exercise:"+original.id}, h("summary",{},h("small",{},(position+1)+". "),exerciseName(current)),
         h("p",{className:"muted"},t("Original plan","初始计划") + " · " + exerciseName(original) + " · " + targetText(original)),
         original.sets.map(slot => {
           const plan = effectiveExercise(session,original,slot.id);
           const result = entry?.sets.find(set => set.plannedSetId === slot.id);
-          const evidence=setEvidence(plan,result);
+          const evidence=!result && session.ui?.endedExercises?.includes(original.id)?"deferred":setEvidence(plan,result);
           return h("details",{"data-evidence":evidence,className:"overview-slot","data-overview-id":"set:"+slot.id},h("summary",{},effortName(plan,slot.ordinal) + " · " + exerciseName(plan)),
-            h("p",{},targetText({...plan,setCount:1})),
+            h("p",{},t("Today only","仅本次训练")+" · "+targetText({...plan,setCount:1})),
             h("button",{type:"button","data-open-set":slot.id,onClick:()=>update(draft=>visitSet(draft,original.id,slot.id),{after:resume})},
               t("Open set ","打开第 ")+slot.ordinal+t(""," 组")),
             pending.some(item => item.setId === slot.id)

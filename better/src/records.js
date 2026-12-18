@@ -1,6 +1,6 @@
 import { validSetEntries } from "./set-entry.js";
-import { compareSessions } from "./chronology.js";
-import { linkedPainIssues, buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
+import { compareSessions, dateAtRevision, hasRecordedDate, validTrainingDate } from "./chronology.js";
+import { localDate, linkedPainIssues, buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
 import { validateStoredWorkout } from "./workouts.js";
 import { validGymInventory } from "./gym-inventory.js";
@@ -197,6 +197,11 @@ function testSummary(test) {
     && optional(test.grade, string);
 }
 
+export function validateDraftMeasurements(session) {
+  requireRecord(session?.status==="draft","active workout");
+  actualMeasurements(session.actual,session.snapshot);
+}
+
 function actualMeasurements(actual, snapshot) {
   requireRecord(object(actual) && object(actual.pain)
     && optional(actual.pain.reported, bool) && optional(actual.pain.location, string)
@@ -299,7 +304,7 @@ function validateSnapshot(snapshot, program, rules, catalogue, workout) {
 
 function painReport(report, sessions) {
   const source = sessions.get(report.sourceSessionId);
-  return source?.status === "finished" && source.number === report.sourceNumber && source.trainingDate === report.sourceDate && text(report.location)
+  return source?.status === "finished" && source.number === report.sourceNumber && hasRecordedDate(source,report.sourceDate) && text(report.location)
     && optional(report.settledDate, date => calendarDate(date) && date >= report.sourceDate)
     && (report.supersededAt === undefined
       ? report.supersededRevision === undefined && report.supersededReason === undefined
@@ -335,7 +340,7 @@ function sessionClose(close, sessions, program, rules, workout) {
   records(close.recommendations, entry => recommendation(entry, rules), "recommendations");
   records(close.earlierSuggestions, entry => recommendation(entry, rules)
     && sessions.get(entry.sourceSessionId)?.number === entry.sourceNumber
-    && sessions.get(entry.sourceSessionId)?.trainingDate === entry.sourceDate
+    && hasRecordedDate(sessions.get(entry.sourceSessionId),entry.sourceDate)
     && matchingScope(sessions.get(entry.sourceSessionId)), "earlier recommendations");
   records(close.blockedRules, entry => ids.has(entry.id) && text(entry.text), "blocked progression rules");
   requireRecord(Array.isArray(close.displayedVariableIds) && close.displayedVariableIds.every(id => ids.has(id)), "displayed variable IDs");
@@ -356,17 +361,35 @@ function sessionClose(close, sessions, program, rules, workout) {
   if (previous != null) {
     const source = sessions.get(previous.sessionId);
     requireRecord(object(previous) && source && matchingScope(source) && source.status === "finished" && source.number === previous.number
-      && source.trainingDate === previous.trainingDate && ordinal(previous.revision) && previous.revision <= source.revision
+      && dateAtRevision(source,previous.revision) === previous.trainingDate && ordinal(previous.revision) && previous.revision <= source.revision
       && optional(previous.runStatus, status => RUN_STATUSES.includes(status)), "previous session reference");
     records(previous.intervals, runEntry, "previous run intervals");
     records(previous.exercises, entry => text(entry.name) && Array.isArray(entry.sets) && entry.sets.every(liftEntry), "previous exercise records");
   }
 }
 
+function validateRevisionDates(session) {
+  requireRecord(calendarDate(session.trainingDate) && Array.isArray(session.editHistory),"training date");
+  let date=session.trainingDate;
+  for (let i=session.editHistory.length-1;i>=0;i--) {
+    const changes=session.editHistory[i]?.changes;
+    requireRecord(Array.isArray(changes),"revision changes");
+    const dates=changes.filter(item=>item?.path==="trainingDate");
+    if (dates.length) {
+      const row=dates[0];
+      requireRecord(dates.length===1 && calendarDate(row.before) && row.before!==row.after && row.after===date &&
+        row.hadValue===true && row.hasValue===true && session.revisions?.[i]?.trainingDate===row.before,"audited training date");
+      date=row.before;
+    }
+    const saved=session.revisions?.[i];
+    requireRecord(saved && (saved.trainingDate===undefined || saved.trainingDate===date),"revision training date");
+  }
+}
+
 function validateSession(session, sessions, status, programs, customRules, catalogue, workouts) {
   const named = session.snapshot?.workout;
   requireRecord(session.status === status && (named ? session.day === "Workout" : DAYS.includes(session.day)) && calendarDate(session.trainingDate)
-    && timestamp(session.startedAt) && text(session.timeZone) && text(session.planVersion) && ordinal(session.revision)
+    && timestamp(session.startedAt) && optional(session.timeZone,text) && text(session.planVersion) && ordinal(session.revision)
     && optional(session.transferId, validTransferId), "session identity");
   const program = session.snapshot?.program && programs.get(session.snapshot.program.id);
   const workout = named && workouts.get(named.id);
@@ -386,6 +409,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
     && entry.changes.every(change => object(change) && text(change.path)), "historical edit audit");
   requireRecord(session.editHistory.length === session.revision - 1
     && session.editHistory.every((entry, index) => entry.revision === index + 2), "historical edit revisions");
+  validateRevisionDates(session);
   if (status === "finished") {
     requireRecord(timestamp(session.finishedAt), "session finish timestamp");
     sessionClose(session.close, sessions, program, rules, workout);
@@ -465,6 +489,7 @@ function validateState(state) {
   requireRecord(object(state) && object(state.settings) && object(state.settings.variants)
     && [1, 2, 3].includes(state.settings.pullUpPhase) && optional(state.settings.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(state.settings.theme, theme => ["dark", "light"].includes(theme))
+    && optional(state.settings.localHintDismissed,bool)
     && optional(state.settings.autoRest,bool)
     && optional(state.settings.loadUnit, unit => ["kg", "lb"].includes(unit))
     && optional(state.settings.chestStackId, id => CHEST_STACK_IDS.includes(id))
@@ -498,7 +523,7 @@ function validateState(state) {
   if (state.calendarSlots !== undefined) {
     const linked = new Map([...sessions.values()].filter(session=>session.transferId).map(session=>[session.transferId,session]));
     records(state.calendarSlots, slot => text(slot.id) && slot.id.length <= 100 && workouts.has(slot.workoutId)
-      && calendarDate(slot.date) && slot.date >= "0001-01-01"
+      && calendarDate(slot.date) && slot.date >= "0001-01-01" && optional(slot.originalDate,calendarDate)
       && (slot.seriesId === undefined ? slot.weeks === undefined && slot.occurrence === undefined :
         text(slot.seriesId) && slot.seriesId.length <= 100 && ordinal(slot.weeks) && slot.weeks >= 2 && slot.weeks <= 52 &&
         ordinal(slot.occurrence) && slot.occurrence <= slot.weeks)
@@ -578,16 +603,24 @@ function needsCurrentReader(state) {
     Object.values(item?.ui?.chestPress ?? {}).some(set=>set?.uncertain===true || set?.interrupted===true));
 }
 
+const dated=session=>Array.isArray(session?.editHistory) && session.editHistory.some(edit=>
+  Array.isArray(edit?.changes) && edit.changes.some(change=>change?.path==="trainingDate"));
+function backupVersion(state) {
+  if (Array.isArray(state?.sessions) && state.sessions.some(dated)) return 3;
+  return needsCurrentReader(state) ? 2 : BACKUP_VERSION;
+}
+const fileVersion=session=>dated(session) ? 2 : TRANSFER_VERSION;
+
 export function encodeBackup(state) {
   validateState(state);
-  const version=needsCurrentReader(state) ? 2 : BACKUP_VERSION;
+  const version=backupVersion(state);
   return JSON.stringify({format: FORMAT, version, state}, null, 2) + "\n";
 }
 
 export function decodeBackup(json) {
   const envelope = parseJSON(json);
   requireRecord(object(envelope) && envelope.format === FORMAT &&
-    envelope.version === (needsCurrentReader(envelope.state) ? 2 : BACKUP_VERSION), "backup version");
+    envelope.version === backupVersion(envelope.state), "backup version");
   return validateState(envelope.state);
 }
 
@@ -664,7 +697,7 @@ function transferId(session) {
 
 export function encodeWorkoutTransfer(session) {
   requireRecord(session?.status === "finished" && validTransferId(transferId(session)), "finished workout transfer");
-  return JSON.stringify({format: WORKOUT_TRANSFER, version: TRANSFER_VERSION, sourceId: transferId(session), session}, null, 2) + "\n";
+  return JSON.stringify({format: WORKOUT_TRANSFER, version: fileVersion(session), sourceId: transferId(session), session}, null, 2) + "\n";
 }
 
 export function inspectWorkoutTransfer(state, json) {
@@ -674,13 +707,14 @@ export function inspectWorkoutTransfer(state, json) {
     if (error instanceof SyntaxError) throw new RangeError("Invalid workout backup or edit: workout transfer JSON.");
     throw error;
   }
-  requireRecord(object(envelope) && envelope.format === WORKOUT_TRANSFER && envelope.version === TRANSFER_VERSION
+  requireRecord(object(envelope) && envelope.format === WORKOUT_TRANSFER && envelope.version === fileVersion(envelope.session)
     && validTransferId(envelope.sourceId), "workout transfer version or ID");
   const source = envelope.session;
   requireRecord(object(source) && source.status === "finished" && source.id === `session-${source.number}`
     && ordinal(source.number) && ordinal(source.revision) && timestamp(source.finishedAt)
     && envelope.sourceId === transferId(source), "finished workout transfer");
   const workout = (state.workouts ?? []).find(row => row.id === source.snapshot?.workout?.id);
+  validateRevisionDates(source);
   validateTransferContent(source,programRules(state),workout);
   if ([...state.sessions, ...(state.pausedDrafts ?? []), ...(state.draft ? [state.draft] : [])]
     .some(session => transferId(session) === envelope.sourceId)) return null;
@@ -731,7 +765,7 @@ function appendTransferredSession(next,source) {
   session.close = buildSessionClose(next, session, {historyOnly:true});
   session.close.variables = source.close.variables;
   if (source.revisions?.length) session.revisions = source.revisions.map(revision => {
-    const close = buildSessionClose(next, {...session, actual: revision.actual, revision: revision.revision}, {historyOnly:true});
+    const close = buildSessionClose(next, {...session, trainingDate:dateAtRevision(session,revision.revision), actual:revision.actual, revision:revision.revision}, {historyOnly:true});
     close.variables = revision.close.variables;
     close.recommendations = close.recommendations.map(entry => ({
       ...entry, id: `${entry.id}-imported-r${revision.revision}`, status: "superseded",
@@ -819,7 +853,7 @@ function auditChanges(before, after, path = "actual") {
   }];
 }
 
-export function editSession(state, id, actual, {reason = "", now = new Date(), supersedeReportId=null} = {}) {
+export function editSession(state, id, actual, {reason = "", now = new Date(), supersedeReportId=null, trainingDate} = {}) {
   const index = state.sessions.findIndex(item => item.id === id);
   if (index < 0) throw new RangeError("Choose a finished workout to edit.");
   const before = state.sessions[index];
@@ -827,6 +861,10 @@ export function editSession(state, id, actual, {reason = "", now = new Date(), s
   const corrected = structuredClone(actual);
   actualMeasurements(corrected, before.snapshot);
   const changes = auditChanges(before.actual, corrected);
+  if (trainingDate!==undefined && trainingDate!==before.trainingDate) {
+    requireRecord(validTrainingDate(trainingDate,localDate(now)),"training date");
+    changes.push(...auditChanges(before.trainingDate,trainingDate,"trainingDate"));
+  }
   const correctingPain = changes.some(change=>change.path.startsWith("actual.pain."));
   if (correctingPain) requireRecord(reason?.trim(), "reason for changed pain report");
   if (supersedeReportId != null) {
@@ -839,14 +877,24 @@ export function editSession(state, id, actual, {reason = "", now = new Date(), s
   const next = structuredClone(state);
   const session = next.sessions[index];
   const prior = {revision: session.revision, actual: session.actual, close: structuredClone(session.close)};
+  if (trainingDate!==undefined && trainingDate!==session.trainingDate) {
+    prior.trainingDate=session.trainingDate;
+    session.trainingDate=trainingDate;
+  }
   (session.revisions ??= []).push(prior);
   session.revision += 1;
   session.actual = corrected;
+  if (session.inputs) {
+    if (prior.trainingDate!==undefined) delete session.inputs.trainingDate;
+    for(const key of ["effort","bodyweightKg"]) if(corrected[key]!==prior.actual[key]) delete session.inputs[key];
+  }
   session.editHistory.push({revision: session.revision, at, editedAt: at, changes, ...(reason?.trim() ? {reason: reason.trim()} : {})});
   if (supersedeReportId != null) Object.assign(next.painReports.find(item=>item.id===supersedeReportId), {
     supersededAt:at, supersededRevision:session.revision, supersededReason:reason.trim()
   });
+  next.sessions.sort(compareSessions);
   reconsiderSession(next, session, prior, now);
+  validateRevisionDates(session);
   replaceContents(state, next);
   return session;
 }

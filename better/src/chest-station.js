@@ -8,7 +8,7 @@ import { setSessionTarget } from "./exercise-swaps.js";
 import { adjustTimer, clockText, primeTimerAudio, remainingSeconds, skipTimer, watchTimer } from "./timer.js";
 import { gymScene } from "./gym-scene.js";
 import {
-  CHEST_STACK_IDS, chestStackProfile, chestStackWeights, canChooseChestStack, setChestPin,
+  CHEST_STACK_IDS, pinValue, chestStackProfile, chestStackWeights, canChooseChestStack, setChestPin,
   chestSetState, chestWeightValue, chestRepValue, setChestWeight, setChestReps,
   startChestSet, finishChestSet, saveChestSet, discardChestSet
 } from "./chest-press.js";
@@ -191,8 +191,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   };
 
   if (ready || confirming) {
-    const editor=actions.quick?.((value,chosenUnit)=>{
-      weight=value;unit=chosenUnit;pinRow=null;addOn=false;refreshWeight();
+    const editor=actions.quick?.((value,chosenUnit,pin)=>{
+      weight=value;unit=chosenUnit;pinRow=pin?.row ?? null;addOn=!!pin?.addOn;refreshWeight();
     });
     const anotherSet = ready && unfinished && unfinished.exerciseId !== exercise.id;
     const start = () => {
@@ -247,6 +247,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
             editor?.setProfile?.(latest,settings);
             exercise = session.snapshot.exercises.find(item => item.id === exercise.id);
             profile = chestStackProfile(session, exercise);
+            rememberNotice.textContent="";
             const draft = actions.quick ? {weight:"",unit} : chestSetState(session, exercise, set, unit);
             weight = draft.weight;
             unit = draft.unit;
@@ -274,10 +275,33 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     const addon = h("input", {type:"checkbox", "data-stack-addon":"", onChange() { toggleAddOn(addon.checked); }});
     const fine = h("label", {className:"station-addon"}, addon, addonLabel);
     const guide = docked && h("div");
+    const rememberNotice=h("small",{role:"status"});
+    const remember=docked && command("remember-setup",actions.gymInventory ?
+      t("Remember for this gym","为此健身房记住设置")+" · "+actions.gymInventory.name :
+      t("Remember as device default","保存为设备默认设置"),async()=>{
+        remember.disabled=true;
+        const chosen=profile.id;
+        try {
+          await actions.rememberChestStack(exercise.id,chosen,actions.gymInventory?.id ?? null,(latest,settings)=>{
+            session=latest;
+            editor?.setProfile?.(latest,settings);
+            rememberNotice.textContent=t("Saved for future starts","已保存，适用于未来的训练")+" · "+chestStackName(chosen);
+          });
+        } finally {remember.disabled=false;}
+      });
+    const exactOnly=docked && editor && command("separate-machine",t("Different machine · exact entry","其他器械 · 手动输入"),()=>{
+      editWeight("");
+      exact.focus();
+    });
+    const scope=h("small",{className:"muted"});
+    const currentMarking=h("output",{"data-both-markings":""});
     const selector = h("section", {className: "station-weight-editor", hidden: true},
       !docked && h("div", {className: "station-sheet-heading"}, h("h2", {}, t("Select weight", "选择重量")), close),
-      setupLabel, fixedSetup, description, !docked && hint, fine,
-      h("div", {className: "station-load-control"}, field(t("Exact weight", "准确重量"), exact), field(t("Unit", "单位"), units)), guide, !docked && list);
+      setupLabel, fixedSetup, docked && scope, description, !docked && hint, fine,currentMarking,exactOnly,
+      h("div", {className: "station-load-control"}, field(t("Exact weight", "准确重量"), exact), field(t("Unit", "单位"), units)),
+      docked && h("small",{},t("Record the marking on your machine, including a fitted add-on. Exact entry stores only the entered weight and unit.",
+        "按器械标记记录重量，包括实际安装的附加配重。手动输入仅记录所填重量和单位。")),
+      remember,rememberNotice,guide, !docked && list);
     const zoomRack = h("div", {className:"zoom-rack", role:"group", "aria-label":t("Weight plates","配重片")});
     const setupTitle = t("Machine setup / exact weight","器械设置 / 准确重量");
     const setupButton = command("weight-settings", setupTitle, () => {
@@ -357,6 +381,13 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       setupLabel.hidden = !canChooseChestStack(session, exercise) || !!editor?.hasEntry?.();
       fixedSetup.hidden = !setupLabel.hidden;
       fixedSetup.textContent = chestStackName(profile.id);
+      if (remember) remember.hidden=profile.id==="custom-step";
+      if (exactOnly) exactOnly.hidden=!results.length || profile.id==="manual";
+      scope.textContent=results.length ? t("Earlier pins keep this setup. Use exact entry on a different machine. Its model will stay unknown.",
+        "之前的插销记录保留此设置。更换器械时请手动输入，新器械型号将保持未知。") :
+        t("For this exercise only. Remember separately for future workouts.","仅用于本次动作。可另行保存为未来训练的设置。");
+      currentMarking.textContent=pinRow!=null ? ["lb","kg"].map(key=>
+        Number((profile[key][pinRow]+(addOn ? profile.addOn[key] : 0)).toFixed(2))+" "+term(key)).join(" / ") : "";
       description.textContent = chestStackDescription(profile.id);
       if (guide && guide.dataset.profile !== profile.id) {
         const content = chestSetupGuide(profile.id);
@@ -395,7 +426,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       if (row == null) return;
       pinRow = index;
       addOn = Boolean(useAddOn && profile.addOn);
-      weight = String(Number((row + (addOn ? profile.addOn[unit] : 0)).toFixed(4)));
+      weight = String(pinValue(profile,index,addOn,unit));
       const chosenUnit = unit, withAddOn = addOn;
       if (editor) {
         editor.chooseWeight?.(weight,chosenUnit,index,withAddOn);

@@ -124,6 +124,14 @@ export function removeWorkout(state, id) {
   return true;
 }
 
+export function restoreWorkout(state,id) {
+  const plan=workoutById(state,id);
+  if (!plan?.archived) return false;
+  validateStoredWorkout(plan,exerciseCatalog(state));
+  delete plan.archived;
+  return true;
+}
+
 export function migrateLegacyWorkoutTemplates(state) {
   const catalogue = exerciseCatalog(state);
   const choices = new Map(catalogue.map(entry => [entry.id, entry]));

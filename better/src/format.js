@@ -1,3 +1,4 @@
+import {pinMarkings,isChestPress} from "./chest-press.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
 import { variationPlan } from "./exercise-swaps.js";
@@ -491,10 +492,13 @@ function recordedSetup(result, language) {
     }
   } else if (setup.row != null) detail.push(label(`position ${setup.row + 1}`,`第 ${setup.row + 1} 档`));
   if (setup.addOnIndex > 0) detail.push(label(`trim position ${setup.addOnIndex}`,`微调档位 ${setup.addOnIndex}`));
+  if (setup.value!=null && setup.unit==="lb" && result.assistanceKg!=null)
+    detail.push(label("assistance setting","辅助重量刻度")+" "+weight(setup.value)+" · "+label("converted at 0.45359237 kg/lb","按 0.45359237 公斤/磅换算"));
   if (setup.bar != null) detail.push(label(`bar ${weight(setup.bar)}`,`杠铃杆 ${weight(setup.bar)}`));
   if (setup.plates) detail.push(setup.plates.length ? setup.plates.map(p => `${p.count} × ${weight(p.value)}`).join(" + ")
     : label("no added plates","未加杠铃片"));
-  if (setup.value != null && !result.load && result.equipmentStackCount !== 2) detail.push(label(`setting ${weight(setup.value)}`,`设定重量 ${weight(setup.value)}`));
+  if (setup.plates?.length) detail.push(label("plate counts total, sides unknown","杠铃片总数，左右分布未知"));
+  if (setup.value != null && !result.load && result.equipmentStackCount !== 2 && !(result.assistanceKg!=null && setup.unit==="lb")) detail.push(label(`setting ${weight(setup.value)}`,`设定重量 ${weight(setup.value)}`));
   if (setup.level != null) detail.push(label(`level ${setup.level}`,`阻力等级 ${setup.level}`));
   if (setup.heightCm != null && result.heightCm == null) detail.push(label(`height ${setup.heightCm} cm`,`高度 ${setup.heightCm} 厘米`));
   if (setup.speedKmh != null && result.speedKmh == null) detail.push(measure(setup.speedKmh,"km/h",undefined,language));
@@ -516,9 +520,14 @@ export function setLine(ordinal, result, plan, entry, history, language = active
   const method = history && result.method === "done-as-planned" ? t("Done as planned", "按计划完成", language) : null;
   const rest = history && result.restS != null ? t(`Actual rest ${seconds(result.restS, language)}`,
     `实际休息 ${seconds(result.restS, language)}`, language) : null;
+  const pin=pinMarkings(result.chestPin);
+  const proof=pin ? [t("Position ","插销位置 ",language)+(result.chestPin.row+1),
+    pin.lb+" "+term("lb",language)+" / "+pin.kg+" "+term("kg",language)].join(" · ") :
+    isChestPress(variationPlan(plan,result.actualCatalogId)) && result.load && !result.equipmentSelection && (!result.exercise || result.exercise===plan.name) ?
+      t("Exact value, setup unconfirmed","手动数值，器械设置未确认",language) : "";
   const addOn = result.chestPin?.addOn ? t("Fine weight engaged", "已加微调配重", language) : null;
   const stopped = result.stoppedEarly ? t("Stopped early", "提前结束", language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, variationPlan(plan,result.actualCatalogId), entry, language), recordedSetup(result,language), addOn, stopped, result.reason, method, rest, observed)}`;
+  return `${title} — ${parts(actualExercise, setMetrics(result, variationPlan(plan,result.actualCatalogId), entry, language), recordedSetup(result,language), proof, addOn, stopped, result.reason, method, rest, observed)}`;
 }
 
 export function sessionTargetText(session, plan, slot, history, language = activeLanguage()) {
@@ -531,9 +540,11 @@ export function sessionTargetText(session, plan, slot, history, language = activ
 }
 
 export function chestStackLine(entry, language = activeLanguage()) {
-  const id = entry?.chestStack?.id ?? entry?.sets?.find(set => set.chestPin)?.chestPin.profileId;
+  const first=entry?.sets?.find(set=>set.chestPin);
+  const id=first?.chestPin.profileId ?? (entry?.sets?.length ? null : entry?.chestStack?.id);
   const name = chestStackName(id, language);
-  return name ? `${t("Stack layout", "配重配置", language)} — ${name}` : "";
+  return name ? t("Stack layout", "配重配置", language)+" — "+name+(first && entry.sets.some(set=>!set.chestPin) ?
+    t(" (pinned sets only)","（仅限插销记录）",language):"") : "";
 }
 
 export function exerciseBlocks(session, history, heading, language, selection = session.snapshot.exercises) {
@@ -715,6 +726,8 @@ function formatSession(session, history, language, {actions=true, comparison=tru
   if (edits.length) {
     const latest = edits.at(-1);
     identity.push(parts(t("Edited after finishing", "训练结束后已修改", language), revision, latest.editedAt));
+    for (const edit of edits) for (const change of edit.changes ?? []) if (change.path==="trainingDate")
+      identity.push(parts(t("Training date corrected","更正训练日期",language),"r"+edit.revision,change.before+" → "+change.after));
   }
   const tests = (actual.tests ?? []).map(test => `${t("Test", "测试", language)} — ${testText(test, session.close?.context?.selectedScoreStandard, language)}`);
   const samples = recordedSamples(actual, null, history);

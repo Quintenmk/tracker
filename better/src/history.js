@@ -1,3 +1,4 @@
+import {trainingDateEditor,effortEditor,correctionImpact} from "./session-receipt.js";
 import { classifyResult, comparisonText } from "./result-quality.js";
 import { linkedPainIssues } from "./model.js";
 import { h } from "./dom.js";
@@ -9,7 +10,7 @@ import { stationForExercise } from "./gym-layout.js";
 import {
   painText, blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, sessionTargetText, setLine, targetText, testVenueChoices
 } from "./format.js";
-import { activeLanguage, isChinese, t } from "./i18n.js";
+import { activeLanguage, isChinese, isBetterEdition, t } from "./i18n.js";
 import { term } from "./terms.js";
 
 const missing = () => t("Not recorded", "未记录");
@@ -114,6 +115,7 @@ function auditField(field) {
 }
 
 function auditPath(session, revision, path) {
+  if(path==="trainingDate") return t("Training date","训练日期");
   const [category, section, exerciseIndex, collection, setIndex, ...tail] = path.split(".");
   if (category !== "actual" || section !== "exercises") return path.split(".").slice(1).map(auditField).join(" · ");
   const plan = session.snapshot.exercises[Number(exerciseIndex)];
@@ -151,13 +153,18 @@ export function renderHistorySets(session) {
       const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
       const stack = chestStackLine(entry);
       return h("article", {className: "card", "data-history-exercise":plan.id}, h("h3", {tabIndex:-1}, exerciseName(plan)),
-        h("p", {className: "muted"}, targetText(plan)),
+        isBetterEdition() ? h("details",{},h("summary",{},t("Original target and changes","原始目标与调整")),
+          h("p",{},targetText(plan)),plan.sets.map(slot=>{
+            const override=sessionTargetText(session,plan,slot,true);
+            return override && h("p",{},effortName(plan,slot.ordinal)+" · "+override);
+          })) : h("p", {className: "muted"}, targetText(plan)),
         stack && h("p", {className: "muted"}, stack),
         h("div", {className: "history-sets"}, rowsFor(plan, entry).map(({ordinal, result, slot}) =>
           h("div", {className: "history-set-row","data-history-set":ordinal,tabIndex:-1},
-            h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
+            !isBetterEdition() && h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
               slot ? targetText({...plan, setCount: 1}) : isMeasuredBlock(plan) ? t("Extra result", "额外结果") : t("Extra set", "额外组")),
-            sessionTargetText(session,plan,slot,true) && h("div", {}, sessionTargetText(session,plan,slot,true)),
+            !isBetterEdition() && sessionTargetText(session,plan,slot,true) && h("div", {}, sessionTargetText(session,plan,slot,true)),
+            isBetterEdition() && !slot && h("small",{},t("Extra attempt","额外尝试")),
             result && (isMeasuredBlock(plan) || result.stoppedEarly || result.sides) &&
               h("small",{className:"muted"},comparisonText(classifyResult(variationPlan(plan,result.actualCatalogId),result))),
             h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true, undefined,
@@ -187,9 +194,9 @@ function loadFields(label, unitLabel, prior, knownUnit) {
   };
 }
 
-function setEditor(session, original, row) {
+export function setEditor(session, original, row) {
   const {ordinal, result, slot} = row;
-  const plan = effectiveExercise(session,original,slot?.id ?? result?.plannedSetId);
+  const plan = slot ? effectiveExercise(session,original,slot.id) : variationPlan(original,result?.actualCatalogId);
   const before = result ?? {};
   const startStatus = statuses.some(([status]) => status === before.status) ? before.status : "not-recorded";
   const status = options(statuses.map(([value, english, chinese]) => [value, t(english, chinese)]), startStatus);
@@ -375,7 +382,18 @@ function painEditor(session, state, reason) {
 }
 
 export function renderHistoricalEditor(session, { save, cancel, state={painReports:[]} }) {
+  const better=isBetterEdition();
   const edited = structuredClone(session.actual);
+  const effort=better && effortEditor(edited.effort);
+  const date=better && trainingDateEditor(session,state);
+  const weight=numberField(t("Bodyweight (kg)","体重（公斤）"),edited.bodyweightKg);
+  weight.input.min="0.001";
+  const impact=h("p",{role:"status","data-edit-impact":""});
+  const updatePreview=()=>{
+    if(!better) return;
+    impact.textContent=date.input.validity.valid ? correctionImpact(state,session,date.input.value) : "";
+  };
+  if(better) {date.input.addEventListener("input",updatePreview);date.input.addEventListener("change",updatePreview);updatePreview();}
   const reason = h("textarea", {rows: 2});
   const pain = painEditor(session,state,reason);
   const notes = h("textarea", {rows: 3, value: edited.notes ?? ""});
@@ -404,14 +422,22 @@ export function renderHistoricalEditor(session, { save, cancel, state={painRepor
     }
     if (notes.value !== (edited.notes ?? "")) edited.notes = notes.value.trim() || null;
     edited.pain=pain.read();
-    save(structuredClone(edited), reason.value.trim(),pain.issue.value || null);
+    if (better) {
+      if (!date.input.reportValidity() || !effort.input.reportValidity()) return;
+      if (effort.read()!==(edited.effort ?? null)) edited.effort=effort.read();
+      if (weight.changed()) edited.bodyweightKg=weight.value();
+    }
+    save(structuredClone(edited),reason.value.trim(),pain.issue.value || null,better ? date.input.value : undefined);
   }},
   h("h1", {}, t("Edit workout", "编辑训练")),
   h("p", {className: "muted"}, `${term(session.day)} · ${session.trainingDate} · ${t(`Session #${session.number}`, `第 ${session.number} 次训练`)}`),
+  better && h("section",{className:"card"},h("strong",{},t("Correct this result only","仅更正本次结果")),
+    date.view,effort.view,weight.view),
   exercises.map(({plan, editors}) => h("section", {className: "card"}, h("h2", {}, term(plan.name)),
     h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${targetText(plan)}`), editors.map(editor => editor.view))),
   pain.view,
   h("section", {className: "card"}, field(t("Session notes", "训练备注"), notes), field(t("Reason for edit (optional unless correcting pain)", "修改原因（更正疼痛记录时必填）"), reason)),
+  better && h("section",{className:"card"},h("h2",{},t("What changes","更正影响")),impact),
   h("div", {className: "buttons"},
     h("button", {type: "button", onClick: cancel}, t("Cancel edit", "取消编辑")),
     h("button", {type: "submit", className: "primary"}, t("Save historical edit", "保存修改"))));

@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 import { activeLanguage, t } from "./i18n.js";
 import { effortName, exerciseName, recordedSamples, runLines, setLine } from "./format.js";
-import { effectiveExercise } from "./exercise-swaps.js";
+import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { stationForExercise } from "./gym-layout.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
 import { exerciseCatalog } from "./programs.js";
@@ -48,7 +48,8 @@ export function replaySteps(session, language = activeLanguage()) {
     for (const [index,result] of [...matches,...extra].entries()) {
       const ordinal = slots[index]?.ordinal ?? result.ordinal;
       const slot=slots[index];
-      const performed=slot?.id ? effectiveExercise(session,plan,slot.id) : plan;
+      const performed=result?.actualCatalogId ? variationPlan(plan,result.actualCatalogId) :
+        slot?.id ? effectiveExercise(session,plan,slot.id) : plan;
       const station = stationForExercise(performed,result);
       const title = exerciseName(result?.exercise ? {...performed,name:result.exercise} : performed,language);
       const pose = savedPose(performed,entry,result,station);
@@ -57,7 +58,7 @@ export function replaySteps(session, language = activeLanguage()) {
       pose.route = "replay";
       pose.motionCue = null;
       const samples = result?.plannedSetId ? recordedSamples(session.actual,result.plannedSetId,true) : [];
-      steps.push({title, plannedId:plan.id, label:title + " · " + effortName(plan,ordinal,language), station, pose,
+      steps.push({title,originalTitle:exerciseName(plan,language), plannedId:plan.id, label:title + " · " + effortName(plan,ordinal,language), station, pose,
         detail:setLine(ordinal,result,plan,entry,true,language,samples)});
     }
   }
@@ -74,6 +75,7 @@ export function renderGymReplay(session, index, {pose, move, close}) {
     h("div",{className:"gym-guide-location"},h("span",{className:"floor-session"},t("Workout replay","训练回放")+" · "+(index+1)+"/"+steps.length),
       h("button",{type:"button",onClick:close},t("Back to History","返回历史"))),
     h("h1",{tabIndex:-1,"data-step-title":""},step.title),
+    step.originalTitle && step.title!==step.originalTitle && h("small",{},t("Originally planned","原计划")+" · "+step.originalTitle),
     h("p",{className:"replay-result"},step.detail),
     h("label",{className:"field"},h("span",{},t("Go to set","跳转到某一组")),
       h("select",{onChange:e=>move(Number(e.currentTarget.value))},steps.map((item,i)=>h("option",{value:i,selected:i===index},item.label)))),

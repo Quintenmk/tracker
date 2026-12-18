@@ -1,12 +1,12 @@
 import { classifyResult } from "./result-quality.js";
-import { compareSessions } from "./chronology.js";
+import { compareSessions, hasRecordedDate, effortValue, validTrainingDate } from "./chronology.js";
 import { requireClear, activeClock, recoverPausedClock, PendingSetError } from "./pending-sets.js";
 import {
   DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
   listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
 } from "./programs.js";
 import { namedWorkoutSnapshot, workoutById } from "./workouts.js";
-import { isChestPress, snapshotChestStack } from "./chest-press.js";
+import { defaultChestStack, isChestPress, snapshotChestStack } from "./chest-press.js";
 
 const PLAN_VERSION = "2026-12-04";
 const WORKOUTS = PROGRAM_DAYS;
@@ -218,7 +218,7 @@ export function startNamedSession(state, workoutId, now = new Date()) {
 
 function openDraft(state, day, snapshot, planVersion, now) {
   for (const exercise of snapshot.exercises.filter(isChestPress)) {
-    exercise.chestStack = snapshotChestStack(exercise, state.settings.chestStackId);
+    exercise.chestStack = snapshotChestStack(exercise, defaultChestStack(state));
   }
   const number = state.nextSessionNumber++;
   state.draft = {
@@ -816,7 +816,7 @@ export function linkedPainIssues(state, session) {
   const events = [...(session.revisions ?? []),session].map(row=>row.actual.pain).filter(pain=>pain.reported===true);
   const locations = new Set(events.map(pain=>painLocation(pain).toLowerCase()));
   return state.painReports.filter(report => activeReport(report) && report.sourceSessionId === session.id
-    && report.sourceNumber === session.number && report.sourceDate === session.trainingDate
+    && report.sourceNumber === session.number && hasRecordedDate(session,report.sourceDate)
     && locations.has(report.location.trim().toLowerCase()));
 }
 
@@ -848,7 +848,25 @@ export function reconsiderSession(state, session, before, now = new Date()) {
   const prior = state.sessions.filter((entry) => sessionProgram(entry) === programId
     && compareSessions(entry, session) < 0).sort(compareSessions);
   const painChanged = JSON.stringify(before.actual.pain) !== JSON.stringify(session.actual.pain);
-  const testsChanged = JSON.stringify(before.actual.tests) !== JSON.stringify(session.actual.tests)
+  const moved=before.trainingDate!==undefined && before.trainingDate!==session.trainingDate;
+  if (moved) {
+    const previous=prior.findLast(row=>session.snapshot.workout
+      ? row.snapshot.workout?.id===session.snapshot.workout.id : row.day===session.day && !row.snapshot.workout);
+    session.close.previousSession=structuredClone(previousSessionView(previous));
+    if (!session.snapshot.workout) {
+      const week=weekOf(programAnchor(state,programId),session.trainingDate);
+      const oldWeek=session.close.context.weekNumber;
+      const runs=!!session.close.weeklyRun;
+      if (week!==oldWeek) {
+        const previousDecision=state.weekDecisions.filter(row=>row.week<week &&
+          (row.programId ?? DEFAULT_PROGRAM_ID)===programId).sort((a,b)=>a.week-b.week).at(-1);
+        Object.assign(session.close.context,{weekNumber:week,weekInCycle:(week-1)%4+1,testWeek:runs && week%4===0,
+          previousClosedWeekRunDecision:structuredClone(previousDecision ?? null)});
+        if (runs) session.close.weeklyRun={week,anchorDate:session.close.weeklyRun.anchorDate,statusAtClose:"pending"};
+      }
+    }
+  }
+  const testsChanged = moved || JSON.stringify(before.actual.tests) !== JSON.stringify(session.actual.tests)
     || JSON.stringify(before.actual.run) !== JSON.stringify(session.actual.run)
     || (session.snapshot.workout && JSON.stringify(before.actual.exercises) !== JSON.stringify(session.actual.exercises));
   if (painChanged) {
@@ -933,6 +951,11 @@ export function finishSession(state, now = new Date()) {
   const session = state.draft;
   if (!session) return null;
   requireClear(session);
+  if (effortValue(session.inputs?.effort)===undefined)
+    throw new RangeError("Choose a whole number from 1 to 10 or clear workout effort.");
+  if (session.inputs?.trainingDate!==undefined &&
+      (session.inputs.trainingDate!==session.trainingDate || !validTrainingDate(session.trainingDate,localDate(now))))
+    throw new RangeError("Choose a valid training date no later than today.");
   session.close = buildSessionClose(state, session);
   if (session.ui) {
     delete session.ui.endedExercises;
@@ -940,6 +963,7 @@ export function finishSession(state, now = new Date()) {
     delete session.ui.liveEffort;
     delete session.ui.setEntries;
     delete session.ui.lastLog;
+    delete session.ui.recentResult;
     delete session.ui.positions;
     if (Object.keys(session.ui.setVariations ?? {}).length) session.setVariations = {...session.ui.setVariations};
     delete session.ui.setVariations;
