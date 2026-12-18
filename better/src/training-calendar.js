@@ -142,7 +142,7 @@ export function renderTrainingCalendar(state, {date,showDate,save,openWorkout,op
         }},field(t("New date","新日期"),input),h("button",{type:"submit"},t("Move workout","移动训练")),
         slot.seriesId && state.calendarSlots.some(s=>s.seriesId===slot.seriesId && s.occurrence>slot.occurrence && !s.sessionTransferId)
           && h("button",{type:"submit",value:"later"},t("Also move later unstarted dates","同时移动后续未开始的训练"))),
-        button(t("Remove this occurrence","移除本次安排"),() => save(next => removeScheduledWorkout(next,slot.id)))));
+        button(t("Remove this occurrence","移除本次安排"),() => save(next => removeScheduledWorkout(next,slot.id),{reconfirm:true}))));
   }
   const dates = [...new Set([...slots.map(row=>row.slot.date),...other.map(row=>row.session.trainingDate)])].sort();
   const completed = slots.filter(row=>row.session?.status === "finished").length;

@@ -9,7 +9,9 @@ import { validDraftVariations, validSessionTargets, validVariation, variationPla
 
 const FORMAT = "workout-tracker-backup";
 const WORKOUT_TRANSFER = "workout-tracker-session";
-const VERSION = 1;
+// File readers evolve independently of each other and of IndexedDB.
+export const BACKUP_VERSION = 1;
+export const TRANSFER_VERSION = 1;
 const VARIABLES = new Map(createState().settings.variables.map((entry) => [entry.id, entry]));
 const TEST_UNITS = new Map([["run-1000m", "s"], ["pull-ups", "reps"], ["long-jump", "cm"], ["sprint-50m", "s"]]);
 const EFFORT_STATUSES = ["completed", "modified", "skipped"];
@@ -58,6 +60,11 @@ function setting(value, rules = VARIABLES) {
 
 function settings(variables, rules = VARIABLES, named = false) {
   records(variables, value => setting(value, rules), "variable units or values");
+  if (named) for (const variable of variables) {
+    const rule=rules.get(variable.id);
+    requireRecord(rule && variable.value===rule.frozenValue && (variable.step??null)===rule.frozenStep,
+      "named workout target and frozen variable");
+  }
   requireRecord(unique(variables.map(value => value.id)) && (named || rules === VARIABLES
     ? variables.length === rules.size : variables.some(value => value.id === "run-speed")), "variable IDs");
 }
@@ -211,11 +218,30 @@ function namedSnapshotRules(snapshot, catalogue) {
     const source = catalogue.get(plan.catalogId);
     requireRecord(source.name === plan.name && (source.load ? plan.variableId === plan.id : plan.variableId == null)
       && optional(plan.catalogKey, key => key === source.key), "workout exercise reference");
-    if (source.load) {
-      const unit = source.load[0] === "kg" && source.kind !== "assisted" && plan.target?.unit === "lb" ? "lb" : source.load[0];
-      if (plan.target?.unit === "lb") requireRecord(unit === "lb" && plan.target.basis === source.load[1], "workout target unit or basis");
-      rules.set(plan.id, {name: source.name, key: source.key, unit, basis: source.load[1]});
+    requireRecord((source.kind??null)===(plan.kind??null) && source.sideUnit===plan.sideUnit &&
+      source.testKind===plan.testKind && sameBackupValue(source.metrics??null,plan.metrics??null),
+      "named workout exercise type");
+    if (!source.load) {
+      requireRecord(plan.target==null && plan.loadStepKg==null,"unexpected named workout target");
+      continue;
     }
+    const [defaultUnit,basis]=source.load;
+    const target=plan.target;
+    const unit=defaultUnit==="kg" && basis!=="assistance" && target?.unit==="lb" ? "lb" : defaultUnit;
+    requireRecord(object(target) && target.unit===unit && target.basis===basis && target.value!==undefined,
+      "named workout target unit or basis");
+    if (unit==="s") {
+      requireRecord(target.value===(plan.durationS??null) && optional(target.value,v=>positive(v) && v<=86400),
+        "named workout hold target");
+    } else if (unit==="cm") {
+      requireRecord(target.value===null,"named workout height target");
+    } else {
+      requireRecord(optional(target.value,v=>number(v) && v<=100000),"named workout load target");
+    }
+    requireRecord(optional(plan.loadStepKg,v=>defaultUnit==="kg" && v>=.0001 && v<=1000 && positive(v)),
+      "named workout load step");
+    rules.set(plan.id,{name:source.name,key:source.key,unit,basis,frozenValue:target.value,
+      frozenStep:unit==="lb"?null:plan.loadStepKg??null});
   }
   return rules;
 }
@@ -260,7 +286,7 @@ function validateSnapshot(snapshot, program, rules, catalogue, workout) {
     }
     records(plan.sets, (set) => text(set.id) && ordinal(set.ordinal), "planned set values");
     requireRecord(plan.sets.length === plan.setCount && unique(plan.sets.map(set => set.id))
-      && plan.sets.every((set, index) => set.ordinal === index + 1), "planned set IDs");
+      && plan.sets.every((set, index) => set.ordinal === index + 1 && (!workout || set.id===plan.id+"-"+set.ordinal)), "planned set IDs");
     if (plan.alternatives != null) records(plan.alternatives, option =>
       text(option.name) && text(option.equipment) && ids.has(option.variableId)
       && optional(option.instruction, text), "exercise alternatives");
@@ -530,14 +556,20 @@ function parseJSON(json) {
   });
 }
 
+// Last-resort local preservation of an existing device record that fails the
+// current reader. Never accept this diagnostic envelope as a restorable backup.
+export function encodeRecoveryCopy(state) {
+  return JSON.stringify({format:"workout-tracker-recovery",version:1,state},null,2)+"\n";
+}
+
 export function encodeBackup(state) {
   validateState(state);
-  return JSON.stringify({format: FORMAT, version: VERSION, state}, null, 2) + "\n";
+  return JSON.stringify({format: FORMAT, version: BACKUP_VERSION, state}, null, 2) + "\n";
 }
 
 export function decodeBackup(json) {
   const envelope = parseJSON(json);
-  requireRecord(object(envelope) && envelope.format === FORMAT && envelope.version === VERSION, "backup version");
+  requireRecord(object(envelope) && envelope.format === FORMAT && envelope.version === BACKUP_VERSION, "backup version");
   return validateState(envelope.state);
 }
 
@@ -614,21 +646,26 @@ function transferId(session) {
 
 export function encodeWorkoutTransfer(session) {
   requireRecord(session?.status === "finished" && validTransferId(transferId(session)), "finished workout transfer");
-  return JSON.stringify({format: WORKOUT_TRANSFER, version: VERSION, sourceId: transferId(session), session}, null, 2) + "\n";
+  return JSON.stringify({format: WORKOUT_TRANSFER, version: TRANSFER_VERSION, sourceId: transferId(session), session}, null, 2) + "\n";
 }
 
 export function importWorkoutTransfer(state, json) {
-  const envelope = parseJSON(json);
-  requireRecord(object(envelope) && envelope.format === WORKOUT_TRANSFER && envelope.version === VERSION
+  let envelope;
+  try { envelope=parseJSON(json); }
+  catch (error) {
+    if (error instanceof SyntaxError) throw new RangeError("Invalid workout backup or edit: workout transfer JSON.");
+    throw error;
+  }
+  requireRecord(object(envelope) && envelope.format === WORKOUT_TRANSFER && envelope.version === TRANSFER_VERSION
     && validTransferId(envelope.sourceId), "workout transfer version or ID");
   const source = envelope.session;
   requireRecord(object(source) && source.status === "finished" && source.id === `session-${source.number}`
     && ordinal(source.number) && ordinal(source.revision) && timestamp(source.finishedAt)
     && envelope.sourceId === transferId(source), "finished workout transfer");
-  if ([...state.sessions, ...(state.pausedDrafts ?? []), ...(state.draft ? [state.draft] : [])]
-    .some(session => transferId(session) === envelope.sourceId)) return null;
   const workout = (state.workouts ?? []).find(row => row.id === source.snapshot?.workout?.id);
   validateTransferContent(source,programRules(state),workout);
+  if ([...state.sessions, ...(state.pausedDrafts ?? []), ...(state.draft ? [state.draft] : [])]
+    .some(session => transferId(session) === envelope.sourceId)) return null;
   const next = structuredClone(state);
   const session = appendTransferredSession(next,source);
   validateState(next);

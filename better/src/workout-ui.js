@@ -257,7 +257,7 @@ export function renderWorkoutEditor(state, { save, refresh, back }) {
       h("p", { className: "muted" }, t("Remove this plan from your workouts? You can still view its sessions in History.", "从训练计划中移除？已记录的训练仍可在历史中查看。")),
       button(t("Delete this plan", "删除此计划"), () => {
         const {id} = draft;
-        save(next => removeWorkout(next, id), { after: back });
+        save(next => removeWorkout(next, id), { reconfirm:true, after: back });
       }, "danger")) : null,
     cataloguePicker(catalogue, { save, refresh }));
 }

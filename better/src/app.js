@@ -1,7 +1,8 @@
 import { h } from "./dom.js";
 import { pendingSets, PendingSetError, requireReview, reviewKey } from "./pending-sets.js";
 import { pendingReview, resolveEntry } from "./pending-review.js";
-import { openDatabase, readState, StaleStateError, writeState } from "./db.js";
+import { observeInputs, pendingInput, showPending } from "./save-recovery.js";
+import { openDatabase, readState, StaleStateError, writeDraft, writeState, readForRecovery } from "./db.js";
 import {
   createState, discardActiveSession, finishSession, pauseSession, removePausedSession, resumeSession,
   SCORE_STANDARD, settlePain, startNamedSession
@@ -25,7 +26,7 @@ import {
 } from "./format.js";
 import { renderProgress } from "./progress.js";
 import {
-  addFinishedFromBackup, decodeBackup, editSession, encodeBackup, encodeWorkoutTransfer, importWorkoutTransfer, inspectBackup,
+  addFinishedFromBackup, decodeBackup, editSession, encodeBackup, encodeRecoveryCopy, encodeWorkoutTransfer, importWorkoutTransfer, inspectBackup,
   inspectFinishedAdditions, replaceState, resetState
 } from "./records.js";
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
@@ -73,6 +74,12 @@ let waitingWorker;
 let reloadRequested = false;
 let actionMessageTimer;
 let saveQueue = Promise.resolve();
+let saveSequence=0;
+let settledSequence=0;
+observeInputs(document);
+function unsettled() {
+  return failedChanges.length>0 || settledSequence!==saveSequence;
+}
 let failedChanges = [];
 let offlineStatus = "preparing";
 let removePausedId;
@@ -159,26 +166,47 @@ function displayError(error, chineseFallback) {
   return isChinese() && detail === error.message && !/\p{Script=Han}/u.test(detail) ? chineseFallback : detail;
 }
 
+function fileIssue(error) {
+  const block=/^Invalid workout backup or edit: (.+)\.$/.exec(error.message)?.[1];
+  if (!block) return "";
+  const zh=/target|variable|exercise type|prescription/.test(block) ? "动作目标与原始记录不一致。" :
+    /version/.test(block) ? "文件类型或版本不受支持。" :
+    /set|exercise/.test(block) ? "请检查动作和组数记录。" :
+    /calendar/.test(block) ? "训练日历关联无效。" : "训练记录关联或格式无效。";
+  return t("Check "+block+".",zh);
+}
+
+function downloadSaved(state,name,notify=announce) {
+  let content;
+  try { content=encodeBackup(state); }
+  catch {
+    content=encodeRecoveryCopy(state);
+    name="tracker-recovery-copy-"+localDate()+".json";
+    notify(t("Validation failed. Saved a recovery copy only. Keep the original data on this device.",
+      "验证失败。已保存仅用于恢复的副本，请保留此设备上的原始数据。"));
+  }
+  downloadFile(new Blob([content],{type:"application/json"}),name);
+}
+
 function downloadFile(blob, name) {
   const url = URL.createObjectURL(blob);
   h("a", { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function save(change, { refresh = true, after } = {}) {
-  const action = { change, refresh, after };
+function save(change, { refresh = true, after, draftOnly=false, reconfirm=false, field=pendingInput(saved.state.draft) } = {}) {
+  const action = {change,refresh,after,draftOnly,reconfirm,field};
+  const turn=++saveSequence;
+  if (!failedChanges.length) setStatus(t("Saving…","正在保存…"));
   const apply = async () => {
     if (failedChanges.length) {
       failedChanges.push(action);
       return;
     }
     const awaiting = pendingSets(saved.state.draft).filter(item => item.phase === "confirm" && !item.recorded);
-    setStatus(t("Saving…", "正在保存…"));
     try {
-      saved = await writeState(db, saved.version, state => {
-        change(state);
-        return state;
-      });
+      const update=state=>{ change(state); return state; };
+      saved = draftOnly ? await writeDraft(db,saved,update) : await writeState(db,saved.version,update);
     } catch (error) {
       if (error instanceof PendingSetError) {
         setStatus(t("Workout changed. Check the saved entries before continuing.","训练记录已更改。请先核对保存的记录。"),true);
@@ -187,63 +215,81 @@ function save(change, { refresh = true, after } = {}) {
         return;
       }
       if (error instanceof RangeError || error instanceof TypeError || error.name === "BackupError") {
-        setStatus(displayError(error, "无法保存这次修改，请检查填写内容。"), true);
+        setStatus(fileIssue(error) || displayError(error, "无法保存这次修改，请检查填写内容。"), true);
         return;
       }
       failedChanges.push(action);
-      if (error instanceof StaleStateError) {
-        setStatus(t("Another tab saved newer data. Loading it will discard this tab’s unsaved changes.",
-          "另一个标签页已保存较新的数据。加载后将丢弃此标签页尚未保存的更改。"), true);
-        const loadLatest = button(t("Load latest", "加载最新记录"), async () => {
-          loadLatest.disabled = true;
-          const current = await readState(db).catch(() => null);
-          if (!current) {
-            setStatus(t("Saved data could not be read. Loading it will discard this tab’s unsaved changes.",
-              "无法读取已保存的数据。加载成功后将丢弃此标签页尚未保存的更改。"), true);
-            loadLatest.disabled = false;
-            saveState.append(" ", loadLatest);
-            return;
-          }
-          failedChanges = [];
-          saved = current;
-          go("home");
-          setStatus(t("Latest saved workout loaded", "已加载最新保存的训练记录"));
-        });
-        saveState.append(" ", loadLatest);
-      } else {
-        const quota = error.name === "QuotaExceededError";
-        setStatus(quota ? t("Device storage is full. Free space, then retry to save your pending changes.",
-          "设备存储空间已满。请释放空间，然后重试保存尚未写入的修改。") :
-          t("Save failed. Your last saved workout is safe.", "保存失败。上次保存的训练记录仍在。"), true);
-        const retry = button(t("Retry", "重试"), () => {
-          retry.disabled = true;
-          const pending = failedChanges;
-          failedChanges = [];
-          // Keep the original version guard. Another tab may have written since the interruption.
-          for (const queued of pending) save(queued.change, queued);
-        });
-        saveState.append(" ", retry);
-        if (isBetterEdition()) saveState.append(" ",button(t("Back up last saved data","备份上次保存的数据"),async()=>{
-          const current=await readState(db).catch(()=>null);
-          const committed=current ?? saved;
-          downloadFile(new Blob([encodeBackup(committed.state)],{type:"application/json"}),"tracker-last-saved-"+localDate()+".json");
-          announce(t("Downloaded a backup of saved data. Pending changes still need Retry.",
-            "已下载上次保存的数据。尚未写入的修改仍须重试保存。"));
-        }));
-      }
+      renderFailure(error);
       return;
     }
     if (activeLanguage() !== (saved.state.settings.language ?? editionLanguage())) applyLanguage(saved.state.settings.language);
     const draft = saved.state.draft;
     const committed = awaiting.find(item => draft && draft.id === item.sessionId && draft.transferId === item.transferId &&
       draft.actual.exercises[item.index]?.sets.some(row => row.plannedSetId === item.setId));
-    setStatus(committed ? t("Set "+committed.ordinal+" saved","第 "+committed.ordinal+" 组已保存")
-      : pendingSets(draft).length ? t("Draft saved","草稿已保存") : t("Saved on device", "已保存到此设备"));
+    if (turn===saveSequence) {
+      setStatus(committed ? t("Set "+committed.ordinal+" saved","第 "+committed.ordinal+" 组已保存")
+        : pendingSets(draft).length ? t("Draft saved","草稿已保存") : t("Saved on device", "已保存到此设备"));
+    }
     after?.();
     if (refresh) show();
   };
-  saveQueue = saveQueue.then(apply);
+  saveQueue = saveQueue.then(apply).finally(()=>{ settledSequence=turn; });
   return saveQueue;
+}
+
+function renderFailure(error,readFailed=false) {
+  const stale=error instanceof StaleStateError;
+  const keep=t("Keep this page open. ","请保持此页面打开。");
+  function inspect() {
+    showPending(this,failedChanges);
+  }
+  if (stale) {
+    setStatus(keep+(readFailed ? t("Saved data could not be read. Loading will discard unsaved entries.",
+      "无法读取已保存的数据。加载将丢弃未保存的输入。") :
+      t("Loading the other tab’s changes will discard unsaved entries.","加载另一标签页的记录将丢弃未保存的输入。")),true);
+    const loadLatest=button(t("Load latest", "加载最新记录"),async()=>{
+      loadLatest.disabled=true;
+      const turn=saveSequence;
+      const current=await readState(db).catch(()=>null);
+      // A new keystroke during the read revokes the earlier decision.
+      if (!current || turn!==saveSequence) {
+        renderFailure(error,!current);
+        return;
+      }
+      failedChanges=[];
+      saved=current;
+      go("home");
+      setStatus(t("Latest saved workout loaded","已加载最新保存的训练记录"));
+    });
+    saveState.append(" ",loadLatest);
+  } else {
+    const quota=error.name==="QuotaExceededError";
+    setStatus(keep+(quota ? t("Device storage is full. Free space, then retry.","设备存储空间已满。请释放空间后重试。") :
+      t("Save failed. Retry to save pending entries.","保存失败。请重试保存尚未写入的输入。")),true);
+    const retry=button(t("Retry","重试"),async()=>{
+      retry.disabled=true;
+      const pending=failedChanges;
+      failedChanges=[];
+      // Retry the exact queued input against the same committed version. A
+      // destructive choice or Finish must be reviewed again after an error.
+      for(const queued of pending) if(!queued.reconfirm) save(queued.change,queued);
+      await saveQueue;
+      if(!failedChanges.length && pending.some(item=>item.reconfirm)) {
+        resetStep=0;
+        removePausedId=null;
+        show();
+        setStatus(t("Review the action and confirm again.","请核对操作并重新确认。"));
+      }
+    });
+    saveState.append(" ",retry);
+    if(isBetterEdition()) saveState.append(" ",button(t("Back up last saved data","备份上次保存的数据"),async()=>{
+      const current=await readState(db).catch(()=>null);
+      const committed=current ?? saved;
+      announce(t("Saved data only. See Unsaved entries for omissions.","只包含已保存的数据。遗漏内容见未保存的输入。"));
+      downloadSaved(committed.state,"tracker-last-saved-"+localDate()+".json");
+    }));
+  }
+  if(isBetterEdition()) saveState.append(" ",button(t("Unsaved entries","未保存的输入"),inspect));
 }
 
 function changeDraft(change, options) {
@@ -252,7 +298,7 @@ function changeDraft(change, options) {
   return save(state => {
     if (state.draft?.id !== id || state.draft.transferId !== transferId) throw new PendingSetError();
     change(state.draft);
-  }, options);
+  }, {...options,draftOnly:true});
 }
 
 function painReports(state) {
@@ -301,7 +347,7 @@ function cancelWorkoutControls(draft) {
       button(t("Discard workout", "丢弃训练"), () => save(next => {
         if (!discardActiveSession(next,draft.id,draft.transferId))
           throw new RangeError(t("This workout is no longer active.", "这次训练已结束。"));
-      }, {after: () => { go("home"); announce(t("Workout discarded", "已丢弃训练")); }}), "danger")));
+      }, {reconfirm:true,after: () => { go("home"); announce(t("Workout discarded", "已丢弃训练")); }}), "danger")));
   return [cancel,confirmation];
 }
 
@@ -359,7 +405,7 @@ function home(state) {
               t("Edit", "编辑")),
             h("details", {}, h("summary", {}, t("Delete", "删除")),
               h("p", {}, t(`Delete “${template.name}”? Past workouts stay in History.`, `删除“${template.name}”？以往的训练仍保留在历史中。`)),
-              button(t("Delete template", "删除模板"), () => save(next => removeWorkout(next, template.id)), "danger")))))) :
+              button(t("Delete template", "删除模板"), () => save(next => removeWorkout(next, template.id),{reconfirm:true}), "danger")))))) :
         h("div", {className:"phone-empty"},
           h("div", {className:"plan-illustration", "aria-hidden":"true"},
             h("div", {className:"notebook"}, h("i", {}), h("i", {}), h("i", {}))),
@@ -380,7 +426,7 @@ function home(state) {
           h("div", { className: "buttons" },
             button(t("Keep workout", "保留训练"), () => { removePausedId = null; show(); }),
             button(t("Discard paused workout", "丢弃暂停的训练"), () => save(next => removePausedSession(next, draft.id),
-              { after: () => { removePausedId = null; announce(t("Paused workout discarded", "已丢弃暂停的训练")); } }), "danger")))
+              { reconfirm:true, after: () => { removePausedId = null; announce(t("Paused workout discarded", "已丢弃暂停的训练")); } }), "danger")))
           : button(t("Remove", "移除"), () => { removePausedId = draft.id; show(); }, "paused-remove"))))) : null,
     watchMode ? button(t("Settings", "设置"), () => go("settings"), "full") : painReports(state));
 }
@@ -481,7 +527,7 @@ function review(state) {
     save(next => {
       requireReview(next,key);
       resolveEntry(next.draft,item,discard);
-    }, {refresh:false,after() {
+    }, {reconfirm:discard,refresh:false,after() {
       go(discard ? "review" : "workout");
       if (!discard) {
         const input = document.querySelector("[data-station-reps], input[data-live-field], [data-action='start-set'], [data-live-action='start'], [data-live-action='finish'], [data-action='finish-set']");
@@ -497,7 +543,7 @@ function review(state) {
     save(next => {
       requireReview(next,key);
       finishSession(next);
-    }, { after: () => {
+    }, { reconfirm:true, after: () => {
       completedSession = session.id;
       feedback([18, 45, 28]);
       openSessionId = session.id;
@@ -791,9 +837,9 @@ function backupPanel() {
   const download = button(t("Download JSON backup", "下载 JSON 备份"), async () => {
     await saveQueue;
     if (failedChanges.length) { notice.textContent = t("Resolve the pending save before backing up.", "请先解决当前的保存问题，再备份。"); return; }
-    const content = encodeBackup(saved.state);
-    downloadFile(new Blob([content], { type: "application/json" }),
-      t(`workouts-${localDate()}.json`, `训练记录-${localDate()}.json`));
+    const current=await readState(db).catch(()=>null);
+    if (!current || unsettled()) { notice.textContent=t("Check your saved entries before backing up.","备份前请检查已保存的记录。"); return; }
+    downloadSaved(current.state,t(`workouts-${localDate()}.json`, `训练记录-${localDate()}.json`),message=>{ notice.textContent=message; });
   });
   const picker = h("input", { id: "backup-file", type: "file", accept: ".json,application/json",
     onChange: async event => {
@@ -809,9 +855,9 @@ function backupPanel() {
         if (request !== reading || !picker.isConnected) return;
         backupCandidate = parsed;
         show();
-      } catch {
+      } catch (error) {
         if (request !== reading || !picker.isConnected) return;
-        notice.textContent = t("The file is not a valid Workout tracker backup.", "这不是有效的训练记录备份。");
+        notice.textContent = [t("The file is not a valid Workout tracker backup.", "这不是有效的训练记录备份。"),fileIssue(error)].filter(Boolean).join(" ");
       }
     } });
   const backup = backupCandidate;
@@ -828,9 +874,9 @@ function backupPanel() {
       if (backupCandidate !== backup || saved.version !== reviewedVersion)
         throw new RangeError(t("Review this backup again before importing.","请再次核对备份后再导入。"));
       change(next);
-    },{after});
+    },{reconfirm:true,after});
   }
-  const reset = () => save(next => resetState(next), { after: () => {
+  const reset = () => save(next => resetState(next), { reconfirm:true, after: () => {
     backupCandidate = null;
     resetStep = 0;
     go("home");
@@ -1014,7 +1060,7 @@ function show() {
     overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
       cancel:cancelWorkoutControls(state.draft)}),
     coach: () => renderCoachHandoff(state,{save,back:() => go(openSessionId ? "detail" : "home"),
-      isCurrent: async () => state === saved.state && !failedChanges.length && (await readState(db))?.version === saved.version,
+      isCurrent: async () => state === saved.state && !unsettled() && (await readState(db))?.version === saved.version && !unsettled() && state === saved.state,
       session:state.sessions.find(item => item.id === openSessionId)}),
     replay: () => renderGymReplay(state.sessions.find(s => s.id === openSessionId), replayIndex, {
       pose(station, options) { workoutPlace = station; workoutPose = options; },
@@ -1136,7 +1182,7 @@ function renderUpdate() {
       await saveQueue;
       const current = await readState(db).catch(() => null);
       if (!canReload() || !waitingWorker || reloadRequested) return;
-      if (!current || failedChanges.length) {
+      if (!current || unsettled()) {
         updateNotice.querySelector('[role="status"]').textContent = t(
           "Resolve the save issue before reloading.", "请先解决保存问题，再重新加载。");
         return;
@@ -1183,7 +1229,7 @@ async function prepareOffline() {
       if (navigator.serviceWorker.controller?.scriptURL !== script) return;
       waitingWorker = null;
       renderUpdate();
-      if (reloadRequested && canReload() && !failedChanges.length) location.reload();
+      if (reloadRequested && canReload() && !unsettled()) location.reload();
       reloadRequested = false;
     });
     if (navigator.onLine) registration.update().catch(() => {});
@@ -1301,6 +1347,16 @@ try {
 } catch (error) {
   main.replaceChildren(h("h1", {}, t("Could not open workouts", "无法打开训练记录")),
     h("p", {}, displayError(error, "无法读取设备上的数据。")),
-    button(t("Try again", "重试"), () => location.reload()));
+    button(t("Try again", "重试"), () => location.reload()),
+    isBetterEdition() && button(t("Back up without updating","不更新直接备份"),async()=>{
+      try {
+        const current=await readForRecovery();
+        if(!current) throw new Error("Missing saved data");
+        downloadSaved(current.state,"tracker-recovery-"+localDate()+".json");
+      } catch {
+        announce(t("Could not read the backup. Keep your site data and close any other Tracker tabs.",
+          "无法读取备份。请保留网站数据并关闭其他训练记录标签页。"));
+      }
+    }));
 }
 prepareOffline();
