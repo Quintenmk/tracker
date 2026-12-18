@@ -1,3 +1,4 @@
+import { conflictingObservation } from "./result-quality.js";
 import {pinMarkings,isChestPress} from "./chest-press.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
@@ -527,7 +528,7 @@ export function setLine(ordinal, result, plan, entry, history, language = active
       t("Exact value, setup unconfirmed","手动数值，器械设置未确认",language) : "";
   const addOn = result.chestPin?.addOn ? t("Fine weight engaged", "已加微调配重", language) : null;
   const stopped = result.stoppedEarly ? t("Stopped early", "提前结束", language) : null;
-  return `${title} — ${parts(actualExercise, setMetrics(result, variationPlan(plan,result.actualCatalogId), entry, language), recordedSetup(result,language), proof, addOn, stopped, result.reason, method, rest, observed)}`;
+  return `${title} — ${parts(conflictingObservation(result) && t("Conflicting observations · review original backup","记录存在冲突，请核对原始备份",language),actualExercise, setMetrics(result, variationPlan(plan,result.actualCatalogId), entry, language), recordedSetup(result,language), proof, addOn, stopped, result.reason, method, rest, observed)}`;
 }
 
 export function sessionTargetText(session, plan, slot, history, language = activeLanguage()) {

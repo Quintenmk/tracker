@@ -1,3 +1,6 @@
+import {loadClassifier} from "./progress.js";
+import {classifyResult} from "./result-quality.js";
+import {variationPlan} from "./exercise-swaps.js";
 import {priorExcerpts} from "./coach-origin.js";
 import { compareSessions, newestFirst, planIdentity } from "./chronology.js";
 import { changeText, exerciseBlocks, painText, runLines, sampleText, testText } from "./format.js";
@@ -11,20 +14,31 @@ const identity = plan => plan.catalogId ?? plan.variableId ?? plan.id;
 const isCustom = plan => Boolean(plan.catalogKey) || identity(plan)?.startsWith("custom-");
 const performed = set => ["completed","modified"].includes(set.status) && set.valid !== false && !set.stoppedEarly;
 
-function comparableWork(session) {
-  const keys = new Set();
-  for (const plan of session.snapshot.exercises) {
-    const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
-    for (const set of entry?.sets ?? []) {
-      if (!performed(set) || ![set.reps,set.holdS,set.elapsedS,set.distanceM,set.distanceCm,
-        set.sides?.left?.reps,set.sides?.right?.reps].some(Number.isFinite)) continue;
-      const name = set.actualCatalogId ?? (set.exercise && set.exercise !== plan.name ? set.exercise : identity(plan));
-      const load = set.load ?? set.sides?.left?.load;
-      keys.add(JSON.stringify([name,plan.catalogKey,load?.unit,load?.basis,set.equipmentModel,
-        set.chestPin?.profileId,set.distanceM,plan.distanceM,plan.durationS]));
+function comparableWork(session,compareLoad) {
+  const keys=new Map();
+  for(const plan of session.snapshot.exercises) {
+    const entry=session.actual.exercises.find(item=>item.exerciseId===plan.id);
+    for(const set of entry?.sets ?? []) {
+      const actual=variationPlan(plan,set.actualCatalogId);
+      const quality=classifyResult(actual,set);
+      if(!quality.eligible || set.negatives?.some(rep=>rep.formClean===false) || set.landingFlags?.length) continue;
+      const weighted=["kg","lb"].includes(actual.target?.unit) || set.load || set.sides?.left?.load || set.sides?.right?.load;
+      const evidence=weighted && compareLoad(plan,set);
+      if(weighted && !evidence.eligible || !weighted && set.exercise && set.exercise!==actual.name) continue;
+      const loads=evidence?.efforts?.map(e=>[e.load.unit,e.load.basis,e.side]);
+      const name=evidence?.name ?? actual.name;
+      keys.set(JSON.stringify([evidence?.movement?.id ?? identity(actual),actual.catalogKey,name,actual.kind,quality.protocol,
+        loads,evidence?.model,set.equipmentSelection?.profileId ?? set.chestPin?.profileId,set.equipmentStackCount,
+        set.venue,set.inclinePct,set.distanceM,actual.testKind]),name);
     }
   }
   return keys;
+}
+
+export function sharedMovement(state,session,other) {
+  const compare=loadClassifier(state),selected=comparableWork(session,compare);
+  for(const [key,name] of comparableWork(other,compare)) if(selected.has(key)) return name;
+  return null;
 }
 
 export function coachSessions(state, session, scope = "selected") {
@@ -33,8 +47,13 @@ export function coachSessions(state, session, scope = "selected") {
   const previous = state.sessions.filter(other => other.status === "finished" && other.id !== session.id &&
     compareSessions(other,session) < 0 && (scope === "all" || planIdentity(other) === planIdentity(session))).sort(newestFirst);
   if (scope !== "recent") return [session,...previous];
-  const selected = comparableWork(session);
-  return [session,...previous.filter(other => [...comparableWork(other)].some(key => selected.has(key))).slice(0,2)];
+  const compare=loadClassifier(state),selected=comparableWork(session,compare);
+  const recent=[session];
+  if(selected.size) for(const other of previous) {
+    if([...comparableWork(other,compare).keys()].some(key=>selected.has(key))) recent.push(other);
+    if(recent.length===3) break;
+  }
+  return recent;
 }
 
 export function coachCatalogue(state, sessions, {gym,catalogueScope="full",customIds=[]}={}) {

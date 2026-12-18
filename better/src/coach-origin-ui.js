@@ -14,6 +14,8 @@ export function originPanel(info) {
   return h("section",{"data-origin-decision":decision.id},
     h("p",{},decision.at.slice(0,10)+" · "+(decision.destination.name??t("New plan","新计划"))+" · v"+origin.from),
     h("p",{},fieldName(origin.field)+" · "+(before?originLabel(before,origin.field)+" → ":"")+item),
+    origin.field!=="restS" && before?.restS!=null && before.restS===after.restS &&
+      h("p",{},t("Unchanged","保持不变")+" · "+originLabel(after,"restS")),
     source && h("p",{"data-origin-source":""},"#"+source.number+" · "+source.trainingDate+" · r"+row.source.revision+
       (original?" · "+exerciseName(original):"")),
     revised && h("p",{className:"warning","data-origin-revised":""},t("Based on an earlier revision. A cited workout has since been corrected.",
@@ -23,7 +25,7 @@ export function originPanel(info) {
       h("h3",{},t("Reason for this target","此目标的理由")),
       h("p",{dir:"auto",className:"reply-prose","data-field-reason":""},reason||t("Reason not supplied","未提供理由")),
       original && sourceSets(source,original),
-      decision.note && [h("h3",{},t("My decision note","我的决定备注")),h("p",{dir:"auto",className:"reply-prose"},decision.note)],
+      decision.note && [h("h3",{},t("My note on the whole review","我对整次核对的备注")),h("p",{dir:"auto",className:"reply-prose"},decision.note)],
       originalReply(row)
     ]);
 }

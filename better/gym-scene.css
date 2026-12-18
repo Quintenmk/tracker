@@ -49,7 +49,7 @@ tracker-gym-scene[data-selector-pending="true"] > :is(canvas,.chest-decals) { vi
   background:radial-gradient(ellipse at 42% 42%,#cbdad1 0%,#a7b9b1 56%,#819790 100%);
 }
 .exercise-demo .demo-controls {display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.55rem;}
-.exercise-demo .demo-controls button {min-height:44px;min-width:0;}
+.exercise-demo .demo-controls :is(button,select) {min-height:48px;min-width:48px;max-width:100%;overflow-wrap:anywhere;}
 .exercise-demo figcaption {display:grid;gap:.3rem;margin-top:.6rem;font-size:.88rem;line-height:1.4;}
 .exercise-demo figcaption h3 {margin:.3rem 0;}
 .demo-guidance {margin:0 0 .45rem;}

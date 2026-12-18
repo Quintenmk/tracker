@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { term } from "./terms.js";
-import { addressFor,entryFor,saveEntry,discardEntry,prepareSet,commitSet,undoSet,canUndoSet,resultCaption,
+import { loadOffer,addressFor,entryFor,saveEntry,discardEntry,prepareSet,commitSet,undoSet,canUndoSet,resultCaption,
   changeEntryField,setEvidence,stageEquipment,stagePin } from "./set-entry.js";
 import { effectiveExercise, canUndoSwap, undoSwap } from "./exercise-swaps.js";
 import { pendingSets, PendingSetError } from "./pending-sets.js";
@@ -54,13 +54,15 @@ function indexPanel(session,actions,current) {
     const entry=actual(session,item.id);
     const open=item.sets.filter(slot=>!at(entry,slot)).length;
     const saved=item.sets.length-open;
-    const awaiting=pending.some(row=>row.exerciseId===item.id);
+    const awaiting=pending.find(row=>row.exerciseId===item.id);
+    const destination=awaiting?.setId ?? session.ui?.positions?.[item.id] ?? item.sets.find(slot=>!at(entry,slot))?.id ?? item.sets.at(-1)?.id;
+    const label=exerciseName(effectiveExercise(session,item,destination));
     const caption=awaiting ? t("Pending","待处理") : !open ? t("Recorded","已记录") :
       session.ui?.endedExercises?.includes(item.id) ? t("Deferred","已暂缓") : saved+" / "+item.sets.length;
-    return btn([h("span",{},String(i+1)),h("span",{className:"jump-name"},exerciseName(item)),
+    return btn([h("span",{},String(i+1)),h("span",{className:"jump-name"},label),
       h("span",{className:"jump-status"},caption),h("i",{"aria-hidden":"true"},awaiting?"•":!open?"✓":"")],
     ()=>jump(item),{"data-jump":item.id,"aria-current":item===current?"step":null,
-      "aria-label":[i+1,exerciseName(item),caption].join(" · ")});
+      "aria-label":[i+1,label,caption,awaiting && setName(awaiting.ordinal)].filter(Boolean).join(" · ")});
   };
   const nav=h("nav",{className:"entry-jump","aria-label":t("Exercises","动作")},items.map(numbered));
   queueMicrotask(()=>{
@@ -72,7 +74,7 @@ function indexPanel(session,actions,current) {
       btn(t("Overview","概览"),actions.phoneOverview,{"data-overview":""})),nav,
     pending.filter(row=>row.exerciseId!==current.id && !row.orphan).map(row=>{
       const item=items[row.index];
-      return btn([t("Pending","待处理"),(row.index+1)+". "+exerciseName(item),setName(row.ordinal)].join(" · "),
+      return btn([t("Pending","待处理"),(row.index+1)+". "+exerciseName(effectiveExercise(session,item,row.setId)),setName(row.ordinal)].join(" · "),
         ()=>jump(item,row.setId),{className:"entry-pending"});
     }));
 }
@@ -190,14 +192,23 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   const why=actions.explain?.(original,slot);
   if(why) root.append(why);
   const receipt=h("div",{className:"entry-receipt",tabIndex:-1,"data-receipt":""});
-  const latest=result ?? rows.find(row=>row.plannedSetId===session.ui?.lastLog?.address?.setId) ?? prior ?? rows.at(-1);
+  const recent=session.ui?.recentResult;
+  const acknowledged=rows.find(row=>row.plannedSetId===recent?.setId);
+  const latest=acknowledged ?? result ?? prior ?? rows.at(-1);
   const rest=restControl(session,actions);
   if (latest) {
     const proof=addressFor(session,original.id,latest.plannedSetId);
-    const line=t("Set "+latest.ordinal+" saved","已保存第 "+latest.ordinal+" 组")+" · "+resultCaption(latest);
+    const action=!acknowledged ? t("Recorded set "+latest.ordinal,"已记录第 "+latest.ordinal+" 组") :
+      recent.corrected ? t("Corrected set "+latest.ordinal,"已更正第 "+latest.ordinal+" 组") :
+      t("Set "+latest.ordinal+" saved","已保存第 "+latest.ordinal+" 组");
+    const line=[action,latest.exercise && latest.exercise!==plan.name && term(latest.exercise),resultCaption(latest),
+      latest.status==="skipped" && latest.reason].filter(Boolean).join(" · ");
     receipt.append(h("strong",{},line),btn(t("Correct","更正"),()=>edit(latest),{"data-correct":latest.ordinal}));
     if (proof && canUndoSet(session,proof)) receipt.append(btn(t("Undo","撤销"),()=>actions.update(draft=>{requireChange(undoSet(draft,proof));draft.cursor.layout=route;}),{"data-undo":""}));
   }
+  if(latest?.status==="skipped") receipt.append(h("small",{},t(
+    "Correct records a performed set. To edit just the skip reason, use History after finishing.",
+    "更正会记录实际完成的组。如仅修改跳过原因，请在结束后使用历史记录。")));
   if (rest) receipt.append(rest);
   if (receipt.childElementCount) root.append(receipt);
   const bySlot=slots.filter(item=>at(entry,item));
@@ -229,8 +240,10 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
       if (draft.ui?.endedExercises) draft.ui.endedExercises=draft.ui.endedExercises.filter(id=>id!==original.id);
       visitSet(draft,original.id,missing.id,route);
     })));
+    const nextSlot=next && (pendingSets(session).find(row=>row.exerciseId===next.id)?.setId ?? session.ui?.positions?.[next.id] ??
+      next.sets.find(slot=>!at(actual(session,next.id),slot))?.id);
     if (next) root.append(btn(t("Next · ","下一个 · ")+(session.snapshot.exercises.filter(row=>exerciseName(row)===exerciseName(next)).length>1 ?
-      (session.snapshot.exercises.indexOf(next)+1)+". ":"")+exerciseName(next),()=>visit(next,null,"list"),{className:"primary full","data-next-exercise":""}));
+      (session.snapshot.exercises.indexOf(next)+1)+". ":"")+exerciseName(effectiveExercise(session,next,nextSlot)),()=>visit(next,null,"list"),{className:"primary full","data-next-exercise":""}));
     root.append(reviewed,records());
     return {root};
   }
@@ -306,13 +319,16 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   guardAction(partial,partialChoice,commit);
   guardAction(skip,()=>prepare("skip"),commit);
   if (exact) guardAction(exact,()=>prepare("planned"),commit);
-  function stage() {
+  function stage(offer) {
     changed=true;
     refreshSetting();
     manual.hidden=false;
     const copy=structuredClone(raw);
     paint();
-    actions.update(draft=>requireChange(saveEntry(draft,address,copy)),{refresh:false});
+    actions.update(draft=>{
+      if(offer) requireChange(loadOffer(draft,address,entryFor(draft,address,unit))?.key===offer.key);
+      requireChange(saveEntry(draft,address,copy));
+    },{refresh:false});
   }
   const syncInputs=()=>{
     for (const [key,input] of inputs) input.value=raw.fields[key] ?? "";
@@ -360,7 +376,8 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   const details=h("details",{className:"entry-details"},h("summary",{},t("More options","更多选项")));
   const basisCaption=h("small",{className:"basis","data-entry-basis":""});
   const readout=h("small",{className:"equipment-reading","data-entry-setting":""});
-  const settingHelp=settingGuide(plan);
+  const settingHelp=h("div",{});
+  const reuse=h("div",{});
   let basisChoice;
   let previousSelection;
   const manualEquipment=btn(t("Different machine · exact entry","其他器械 · 手动输入"),()=>{
@@ -389,8 +406,25 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
     const marked=selection?.value;
     const value=a=>a==null?t("Not recorded","未记录"):a+" "+term(selection.unit);
     const basis=raw.loadBasis ?? plan.target?.basis;
+    const offer=inputs.has("load") && loadOffer(session,address,raw);
+    reuse.replaceChildren();
+    if(offer) {
+      const {load}=offer;
+      const button=btn(t("Use previous load only","仅使用上一组重量")+" · "+load.value+" "+term(load.unit)+" "+term(load.basis),()=>{
+        if(!button.isConnected || loadOffer(session,address,raw)?.key!==offer.key) return;
+        changeEntryField(plan,raw,"load",String(load.value));
+        syncInputs();stage(offer);
+        inputs.get("reps")?.focus();
+      },{"data-use-load":""});
+      reuse.append(button);
+    }
+    const guide=settingGuide(plan,dual,basis);
+    if(settingHelp.textContent!==(guide?.textContent ?? "")) settingHelp.replaceChildren(...(guide?[guide]:[]));
     basisCaption.textContent=term(basis);
-    if(basisChoice) basisChoice.value=basis;
+    if(basisChoice) {
+      basisChoice.value=basis;
+      basisChoice.disabled=id==="leg-press" && !!selection;
+    }
     readout.textContent=pin ? pin.lb+" "+term("lb")+" / "+pin.kg+" "+term("kg") :
       dual ? t("Stack 1","配重塔 1")+" · "+value(marked)+" / "+t("Stack 2","配重塔 2")+" · "+value(selection.secondStack?.value) :
       plan.kind==="assisted" && marked!=null ? t("Marked assistance","辅助刻度")+" · "+value(marked) :
@@ -438,10 +472,11 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   }
   if (plan.target?.basis && liveKeys(plan).includes("load")) {
     const basis=plan.target.basis;
-    const choices=[...new Set([basis,raw.loadBasis,...(["barbell total","total with bar","added plates","total","plate load"].includes(basis) ?
+    const choices=[...new Set([basis,raw.loadBasis,...(id==="leg-press"?["added plates"]:[]),...(["barbell total","total with bar","added plates","total","plate load"].includes(basis) ?
       ["barbell total","added plates"] : [])].filter(Boolean))];
     if (choices.length>1) {
       basisChoice=select(raw.loadBasis ?? basis,choices.map(v=>[v,term(v)]),value=>{
+        if(id==="leg-press" && raw.equipmentSelection) return;
         changeEntryField(plan,raw,"loadBasis",value);stage();
       });
       details.append(field(t("Weight refers to","重量指"),basisChoice));
@@ -538,15 +573,7 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
   manual.addEventListener("input",()=>{priorSetup=null;undoSetting.hidden=true;},true);
   details.addEventListener("input",()=>{priorSetup=null;undoSetting.hidden=true;},true);
   refreshSetting();
-  if (prior?.load && plan.target && prior.exercise===plan.name && prior.load.basis===plan.target.basis && inputs.has("load") && !correcting) {
-    const old=prior.load;
-    manual.append(btn(t("Use previous load only","仅使用上一组重量")+" · "+old.value+" "+term(old.unit),()=>{
-      if(raw.equipmentSelection) stageEquipment(plan,raw,null);
-      chooseWeight(String(old.value),old.unit,prior.chestPin?.row,prior.chestPin?.addOn);
-      pickPin?.(raw.fields.load,raw.unit,raw.chestPin);
-      inputs.get("reps")?.focus();
-    },{"data-use-load":""}));
-  }
+  manual.append(reuse);
   manual.hidden=!expanded;
   const card=h("div",{className:"entry-card"},correcting && h("strong",{},t("Correcting ","更正")+setName(slot.ordinal)),manual,
     log,warning,partial,exact,h("div",{className:"entry-tools"},change,!correcting && skip,clear));

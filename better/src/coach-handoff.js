@@ -2,7 +2,7 @@ import {parseFeedback} from "./coach-protocol.js";
 import {setChoice} from "./coach-review.js";
 import {targetText,targetKeys,planSummary} from "./coach-review-ui.js";
 import {receivedLanguage,originalReply} from "./advice-ui.js";
-import {makeFeedback,keepFeedback,duplicateReply,readOptions} from "./coach-feedback.js";
+import {canRebind,rebindReply,makeFeedback,keepFeedback,duplicateReply,readOptions} from "./coach-feedback.js";
 import {requestsFor,requestById,requestStatus,sourceRef} from "./coach-binding.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
@@ -47,6 +47,11 @@ export function renderCoachHandoff(state, {save, back, session, isCurrent,commit
     feedback.textContent="";
     showLink();
   }});
+  function requestLabel(r) {
+    return [new Date(r.createdAt).toLocaleString(),selected?.snapshot.workout?.name,
+      r.source && "#"+selected.number+" · r"+r.source.revision,r.plan && "v"+r.plan.version,
+      r.preferences.minutes && r.preferences.minutes+t(" min"," 分钟"),r.language,r.id].filter(Boolean).join(" · ");
+  }
   function showLink() {
     const row=requestById(latest(),link.value);
     const status=requestStatus(latest(),row);
@@ -63,8 +68,7 @@ export function renderCoachHandoff(state, {save, back, session, isCurrent,commit
   function refreshLinks(choose="") {
     const requests=requestsFor(latest(),selected);
     link.replaceChildren(h("option",{value:""},selected?t("Choose a request or revision","选择请求或修订版"):t("New plan only","仅新计划")),
-      ...requests.map(r=>h("option",{value:r.id},r.createdAt.slice(0,16).replace("T"," ")+" UTC · "+r.id+
-        (r.source?" · r"+r.source.revision:"")+" · "+r.language)),
+      ...requests.map(r=>h("option",{value:r.id},requestLabel(r))),
       ...(selected?[h("option",{value:"manual"},t("Use this workout","使用此训练")+" · #"+selected.number+" · "+selected.trainingDate+" · r"+selected.revision)]:[]));
     link.value=choose;
     showLink();
@@ -98,6 +102,18 @@ export function renderCoachHandoff(state, {save, back, session, isCurrent,commit
       const ref=request?.source ?? sourceRef(selected);
       const duplicate=duplicateReply(latest(),ref,original);
       if(duplicate) {
+        if(duplicate.parse==="unverified") {
+          savePanel.append(h("p",{},t("Check another prepared request for this revision, then preview again.","请选择同一修订版的其他已准备请求，再次预览。")));
+          if(canRebind(latest(),duplicate,request?.id)) {
+            const expected=structuredClone(duplicate);
+            savePanel.append(h("p",{},requestLabel(requestById(latest(),duplicate.requestId))+" → "+requestLabel(request)),
+              button(t("Confirm request and reopen review","确认请求并重新核对"),()=>save(next=>{
+                if(!savePanel.isConnected || reply.value!==original || link.value!==reviewedLink)
+                  throw new RangeError(t("Preview again.","请重新预览。"));
+                rebindReply(next,expected,request.id);
+              },{reconfirm:true,after:()=>{formCommitted();openAdvice(expected.id);}})));
+          }
+        }
         savePanel.append(h("p",{},t("Already saved for this workout revision.","该训练修订版已保存此回复。")),
           button(t("Open saved review","打开已保存的核对"),()=>{formCommitted();openAdvice(duplicate.id);},{className:"primary full"}));
         return;

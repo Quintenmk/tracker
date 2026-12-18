@@ -2,7 +2,7 @@ import {digest,requestRecord,saveRequest,referenceToken} from "./coach-binding.j
 import { h } from "./dom.js";
 import { activeLanguage, t } from "./i18n.js";
 import { term } from "./terms.js";
-import { additiveOptions, coachCatalogue, coachSessions, customNames } from "./coach-context.js";
+import { sharedMovement, additiveOptions, coachCatalogue, coachSessions, customNames } from "./coach-context.js";
 import { formatCoachRequest } from "./coach-plan.js";
 import { newestFirst } from "./chronology.js";
 import { activeGymInventory } from "./gym-inventory.js";
@@ -68,8 +68,8 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
   function resetExtras() {
     const sessions = coachSessions(state,selected,context.value);
     extras.replaceChildren(...[
-      checkbox(t("Session and set notes","训练和组备注"),"notes"),
-      checkbox(t("Reasons for changes and skips","更改与跳过的原因"),"reasons"),
+      checkbox(t("Workout, exercise and separately stored set notes","训练、动作及单独保存的组备注"),"notes"),
+      checkbox(t("Set reasons and notes, including skips · also includes run and side reasons","每组原因和备注（含跳过原因），也包含跑步和单侧原因"),"reasons"),
       checkbox(t("Pain in included workouts","所选训练中的疼痛"),"pain"),
       checkbox(t("Bodyweight","体重"),"bodyweight"),
       checkbox(t("Biometrics outside rest","非休息期间的生理数据"),"biometrics"),
@@ -91,13 +91,26 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
   function requestText() {
     return formatCoachRequest(state,selected,activeLanguage(),context.value,options());
   }
-  function changed() {
+  let scheduled;
+  function changed(event) {
+    clearTimeout(scheduled);
+    // Invalidate all old sharing surfaces synchronously, including manual copy.
+    copy.disabled=share.disabled=prepare.disabled=true;
+    prepare.hidden=false;
+    prepared=binding=null;
+    manual.replaceChildren();
+    if(event!=="render" && records.length>100 && ["all","same"].includes(context.value)) {
+      generation++;
+      body.value=previewText="";
+      facts.replaceChildren();
+      message.textContent=t("Updating preview…","正在更新预览…");
+      scheduled=setTimeout(()=>{if(preview.isConnected) changed("render");},event?.type==="input"?180:40);
+      return;
+    }
     generation++;
     token=structured.checked && selected ? referenceToken():null;
     both.hidden=!token;
     if(!token) bilingual.checked=false;
-    prepared=binding=null;
-    manual.replaceChildren();
     message.textContent="";
     const sessions=coachSessions(state,selected,context.value);
     const opts=options();
@@ -115,16 +128,26 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
     const count = (n,one,many,zh) => t(n+" "+(n===1?one:many),n+" "+zh);
     const excluded = [...extras.querySelectorAll("input:not(:checked)")].filter(input=>!["extras","customIds"].includes(input.dataset.option))
       .map(input=>input.parentElement.textContent);
+    const excerpts=sessions.flatMap(({actual})=>[
+      ...(opts.notes?[actual.notes,...actual.exercises.flatMap(e=>[e.note,...e.sets.map(row=>row.note)])]:[]),
+      ...(opts.reasons?[actual.run?.reason,actual.run?.replacement?.reason,...(actual.run?.segments ?? []).map(row=>row.reason),
+        ...actual.exercises.flatMap(e=>e.sets.flatMap(row=>[row.reason,row.sides?.left?.reason,row.sides?.right?.reason]))]:[])
+    ]).filter(value=>value && previewText.includes(value));
     facts.replaceChildren(
       h("p",{},count(sessions.length,"workout","workouts","次训练")+" · "+t("English","简体中文")+" · "+
         count(available.length,"exercise","exercises","项动作")+" · "+count(body.value.length,"character","characters","个字符")),
+      ...(context.value==="recent" ? [h("p",{},sessions.length===1 ?
+        t("No earlier comparable work found. Only this workout is included.","未找到可比较的早期记录。仅包含本次训练。") :
+        t("Matching movements below. Other sets in those workouts are included too.","以下为匹配动作。也会包含这些训练中的其他组。"))] : []),
       h("ul",{},sessions.map(row=>h("li",{},h("strong",{},"#"+row.number+" · "+title(row)+" · v"+row.revision),
-        h("div",{className:"muted"},row.trainingDate+" · "+sourceTime(row))))),
+        h("div",{className:"muted"},row.trainingDate+" · "+sourceTime(row)+(context.value==="recent" && row!==selected ? " · "+term(sharedMovement(state,selected,row)):""))))),
       h("p",{className:"muted"},opts.extras.some(id=>id.startsWith("origin/"))?
-        t("Only the selected advice excerpts below will be shared. Decision notes and full replies stay private.",
-          "仅分享以下选中的建议摘录。决定备注和完整回复不分享。"):
+        t("Only the selected advice excerpts below will be shared. Decision notes, lifting rest and full replies stay private.",
+          "仅分享以下选中的建议摘录。决定备注、力量训练休息时间和完整回复不分享。"):
         t("Only listed workouts are included. Other records, previous revisions, lifting rest and saved advice stay private.",
         "仅包含列出的训练。其余记录、历史修订、力量训练休息时间和已保存的建议均不分享。")),
+      ...(opts.notes || opts.reasons ? [h("details",{},h("summary",{},t("Included notes and reasons","包含的备注与原因")+" · "+excerpts.length),
+        excerpts.map(value=>h("p",{},value)))] : []),
       h("p",{},included.length ? t("Additional details","附加信息")+" · "+included.join(" · ")
         : t("Notes, reasons, pain, bodyweight, biometrics, custom names and earlier decisions are excluded.",
           "不包含备注、原因、疼痛、体重、生理数据、自定义名称和以往决定。")),

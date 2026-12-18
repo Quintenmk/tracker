@@ -14,6 +14,8 @@ const AUDITED_DATES = 4;
 const COACHING = 5;
 // Mapping, decisions and the history of target changes need a compatible writer.
 const COACH_HISTORY = 6;
+// The split layout stays intact. A v6 writer could infer origins on imported sessions.
+const START_ORIGINS = 7;
 
 export class StaleStateError extends Error {
   constructor() {
@@ -40,7 +42,7 @@ function putState(store,record) {
 
 function connect(recovery=false) {
   return new Promise((resolve,reject)=>{
-    const schema=isBetterEdition()?COACH_HISTORY:1;
+    const schema=isBetterEdition()?START_ORIGINS:1;
     const request=recovery ? indexedDB.open(databaseName()) : indexedDB.open(databaseName(),schema);
     let blocked=false;
     request.onupgradeneeded=event=>{
@@ -64,7 +66,7 @@ function connect(recovery=false) {
     request.onsuccess=()=>{
       const db=request.result;
       if (blocked) { db.close(); return; }
-      if (recovery && ![1,SPLIT,REVIEW_ENTRIES,AUDITED_DATES,COACHING,COACH_HISTORY].includes(db.version)) {
+      if (recovery && ![1,SPLIT,REVIEW_ENTRIES,AUDITED_DATES,COACHING,COACH_HISTORY,START_ORIGINS].includes(db.version)) {
         db.close();
         reject(new Error("Open this backup with the newer Tracker version."));
         return;

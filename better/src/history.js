@@ -194,6 +194,18 @@ function loadFields(label, unitLabel, prior, knownUnit) {
   };
 }
 
+export function reconcileCount(before,updated,removed) {
+  if (updated.qualifyingReps!=null && (updated.reps==null || updated.qualifyingReps>updated.reps))
+    throw new RangeError(t("Correct the clean rep count too.","请同时更正标准动作次数。"));
+  const count=Math.max(before.reps ?? 0,before.negatives?.length ?? 0,...(before.landingFlags ?? []).map(f=>f.jump));
+  if (!before.negatives?.length && !before.landingFlags?.length) return;
+  if (updated.reps==null || removed.size!==Math.max(0,count-updated.reps))
+    throw new RangeError(t("Choose exactly which attempts to remove, or keep the original count.","请勾选要移除的尝试，或保留原次数。"));
+  if(before.negatives) updated.negatives=before.negatives.filter((_,i)=>!removed.has(i+1));
+  if(before.landingFlags) updated.landingFlags=before.landingFlags.filter(f=>!removed.has(f.jump))
+    .map(f=>({...f,jump:f.jump-[...removed].filter(n=>n<f.jump).length}));
+}
+
 export function setEditor(session, original, row) {
   const {ordinal, result, slot} = row;
   const plan = slot ? effectiveExercise(session,original,slot.id) : variationPlan(original,result?.actualCatalogId);
@@ -225,6 +237,15 @@ export function setEditor(session, original, row) {
     metric("loweringS", t("Actual lowering time (s)", "实际下放时间（秒）"));
   }
   if (level === "jumps") metric("heightCm", t("Actual box height (cm)", "实际跳箱高度（厘米）"));
+  const observations=before.negatives?.length || before.landingFlags?.length;
+  const removals=observations ? Array.from({length:Math.min(500,Math.max(before.reps ?? 0,before.negatives?.length ?? 0,
+    ...(before.landingFlags ?? []).map(flag=>flag.jump)))},(_,i)=>{
+    const rep=before.negatives?.[i],flag=before.landingFlags?.find(f=>f.jump===i+1);
+    const input=h("input",{type:"checkbox"});
+    const evidence=[rep?.loweringS!=null && rep.loweringS+" s",rep?.formClean!=null && (rep.formClean?t("Clean","标准"):t("Form break","动作变形")),
+      flag && term(flag.kind),flag?.stability && term(flag.stability)].filter(Boolean);
+    return {input,view:field([t("Remove attempt ","确认移除第 ")+(i+1),...evidence].join(" · "),input)};
+  }) : [];
   const venueChoices = testVenueChoices(plan, before.venue);
   const venue = venueChoices ? options(venueChoices, before.venue ?? "") : level === "fitness-test" || before.venue != null
     ? h("input", {type: "text", value: before.venue ?? ""}) : null;
@@ -241,9 +262,24 @@ export function setEditor(session, original, row) {
     const previous = before.sides?.[side];
     const name = side === "left" ? "Left" : "Right";
     const sideName = side === "left" ? "左侧" : "右侧";
-    return {side, previous, load: loadFields(t(`${name} load`, `${sideName}重量`), t(`${name} load unit`, `${sideName}重量单位`), previous?.load, "kg"),
+    const initial=previous?.status==="skipped" ? "skipped" : previous?.reps!=null || previous?.load?.value!=null ? "recorded" : "unknown";
+    const outcome=options([["unknown",missing()],["recorded",t("Recorded","已记录")],["skipped",t("Skipped","已跳过")]],initial);
+    const reason=h("input",{value:previous?.reason ?? ""});
+    const controls=[field(t(name+" status",sideName+"状态"),outcome),
+      field(t(name+" skip reason",sideName+"跳过原因"),reason)];
+    return {side, previous, initial, outcome, reason, controls, load: loadFields(t(`${name} load`, `${sideName}重量`), t(`${name} load unit`, `${sideName}重量单位`), previous?.load, "kg"),
       reps: numberField(t(`${name} reps`, `${sideName}次数`), previous?.reps, true)};
   }) : [];
+  function sideChanged(side) {
+    return side.load.changed() || side.reps.changed() || side.outcome.value!==side.initial ||
+      side.reason.value!==(side.previous?.reason ?? "");
+  }
+  for(const side of sides) {
+    side.outcome.addEventListener("change",markStarted);
+    for(const input of [...side.load.inputs,side.reps.input]) input.addEventListener("input",()=>{
+      if(side.initial==="unknown" && side.outcome.value==="unknown") side.outcome.value="recorded";
+    });
+  }
   function markStarted() {
     if (!statusPicked && ["not-recorded", "skipped"].includes(status.value)) status.value = "completed";
   }
@@ -267,11 +303,12 @@ export function setEditor(session, original, row) {
     field(timed ? t("Result status", "结果状态") : t("Set status", "本组状态"), status),
     variants.length > 1 ? field(t("Exercise performed", "实际动作"), exercise) : null,
     [...measures.values()].map(item => item.view),
+    removals.map(row=>row.view),
     venue && field(t("Test venue", "测试场地"), venue),
     valid && field(t("Valid attempt?", "这次测试有效吗？"), valid),
     load?.view,
     stackControl,
-    sides.map(({side, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? t("Left", "左侧") : t("Right", "右侧")), load.view, reps.view)),
+    sides.map(({side, controls, load, reps}) => h("fieldset", {}, h("legend", {}, side === "left" ? t("Left", "左侧") : t("Right", "右侧")), controls, load.view, reps.view)),
     field(timed ? t("Reason or note", "原因或备注") : t("Set reason or note", "本组的原因或备注"), note));
   function read() {
     const variantChanged = exercise.value !== (before.exercise ?? plan.name);
@@ -281,8 +318,9 @@ export function setEditor(session, original, row) {
     const validValue = valid?.value ? valid.value === "yes" : null;
     const validChanged = valid && validValue !== (before.valid ?? null);
     const stackChanged = paired && JSON.stringify(stackSelection) !== JSON.stringify(before.equipmentSelection);
-    const measured = stackChanged || [...measures.values()].some(item => item.changed()) || load?.changed()
-      || sides.some(side => side.load.changed() || side.reps.changed());
+    const removed=new Set(removals.flatMap((row,i)=>row.input.checked?[i+1]:[]));
+    const measured = removed.size>0 || stackChanged || [...measures.values()].some(item => item.changed()) || load?.changed()
+      || sides.some(sideChanged);
     if (!variantChanged && !statusChanged && !noteChanged && !measured && !venueChanged && !validChanged) return result;
     if (status.value === "not-recorded") return undefined;
     const pick = chosen();
@@ -305,10 +343,21 @@ export function setEditor(session, original, row) {
       delete updated.chestPin;
     }
     for (const side of sides) {
-      if (!side.load.changed() && !side.reps.changed()) continue;
-      const existing = (updated.sides ??= {})[side.side] ??= {};
-      if (side.load.changed()) existing.load = side.load.value(side.previous?.load?.basis ?? plan.target?.basis);
-      if (side.reps.changed()) existing.reps = side.reps.value();
+      if (!sideChanged(side)) continue;
+      const load=side.load.value(side.previous?.load?.basis ?? plan.target?.basis),reps=side.reps.value();
+      const recorded=side.outcome.value==="recorded";
+      if (recorded !== (load.value!=null || reps!=null)) throw new RangeError(t(
+        "Choose Recorded for a side with measurements, or clear those measurements for Skipped or Not recorded.",
+        "有测量值的一侧请选择已记录，跳过或未记录时请清空该侧数值。"));
+      const target=updated.sides ??= {};
+      if(recorded) {
+        const value=side.initial==="recorded" ? {...side.previous} : {};
+        if(side.load.changed() || load.value!=null) value.load=load;
+        if(side.reps.changed() || reps!=null) value.reps=reps;
+        target[side.side]=value;
+      } else if(side.outcome.value==="skipped") {
+        target[side.side]={status:"skipped",reason:side.reason.value.trim()};
+      } else delete target[side.side];
     }
     reconcileEditedEquipment(before,updated);
     if (plan.plannedName && updated.exercise === plan.name) updated.actualCatalogId = plan.catalogId;
@@ -320,8 +369,7 @@ export function setEditor(session, original, row) {
       sides.some(side => loadDiffers(updated.sides?.[side.side]?.load))
       || (targetValue != null && ((updated.assistanceKg != null && updated.assistanceKg !== targetValue)
         || (updated.heightCm != null && updated.heightCm !== targetValue)))) updated.status = "modified";
-    if (updated.reps != null && updated.qualifyingReps > updated.reps) updated.qualifyingReps = null;
-    if (updated.reps != null && updated.landingFlags) updated.landingFlags = updated.landingFlags.filter(flag => flag.jump <= updated.reps);
+    if (removed.size || measures.get("reps")?.changed() || measures.get("qualifyingReps")?.changed()) reconcileCount(before,updated,removed);
     return updated;
   }
   return { view, read };
@@ -402,8 +450,10 @@ export function renderHistoricalEditor(session, { save, cancel, state={painRepor
     const editors = rowsFor(plan, entry).map(row => setEditor(session, plan, row));
     return { plan, entry, editors };
   });
+  const warning=h("p",{role:"alert",tabIndex:-1});
   return h("form", {className: "logger-stack", onSubmit(event) {
     event.preventDefault();
+    try {
     for (const {plan, entry, editors} of exercises) {
       const old = entry.sets;
       const byPosition = new Map(editors.map(editor => editor.read()).filter(Boolean).map(set => [set.ordinal, set]));
@@ -419,6 +469,12 @@ export function renderHistoricalEditor(session, { save, cancel, state={painRepor
         if (plan.kind === "hold") entry.formConfirmation = null;
         if (plan.kind === "jumps") entry.landingConfirmation = null;
       }
+    }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      warning.textContent=error.message;
+      warning.focus();
+      return;
     }
     if (notes.value !== (edited.notes ?? "")) edited.notes = notes.value.trim() || null;
     edited.pain=pain.read();
@@ -437,6 +493,7 @@ export function renderHistoricalEditor(session, { save, cancel, state={painRepor
     h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${targetText(plan)}`), editors.map(editor => editor.view))),
   pain.view,
   h("section", {className: "card"}, field(t("Session notes", "训练备注"), notes), field(t("Reason for edit (optional unless correcting pain)", "修改原因（更正疼痛记录时必填）"), reason)),
+  warning,
   better && h("section",{className:"card"},h("h2",{},t("What changes","更正影响")),impact),
   h("div", {className: "buttons"},
     h("button", {type: "button", onClick: cancel}, t("Cancel edit", "取消编辑")),

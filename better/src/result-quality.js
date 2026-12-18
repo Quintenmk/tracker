@@ -20,8 +20,16 @@ const comparable = (set,protocol="")=>{
   return {kind,reason:kind,eligible:true,protocol};
 };
 
+export function conflictingObservation(set) {
+  return !!set && (Object.values(set.sides ?? {}).some(side=>
+    ["skipped","missing","not-recorded"].includes(side?.status) && (side.reps!=null || side.load?.value!=null)) ||
+    set.reps!=null && (set.negatives?.length>set.reps || set.qualifyingReps>set.reps ||
+      set.landingFlags?.some(flag=>flag.jump>set.reps)));
+}
+
 // The recorded value controls eligibility. Never fill a blank from a target.
 export function classifyResult(plan, set) {
+  if (conflictingObservation(set)) return excluded("invalid");
   if (set?.status==="skipped") return excluded("skipped");
   if (!["completed","modified"].includes(set?.status)) return excluded("unknown");
   if (set.stoppedEarly || set.stopped || set.interrupted) return excluded("interrupted");

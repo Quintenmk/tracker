@@ -32,7 +32,10 @@ export function originsFor(state,session,exercise) {
   const plan=session?.snapshot.workout;
   if(!plan || !state.coachOrigins?.length) return [];
   const target=snapshotTargets(exercise);
-  const matches=state.coachOrigins.filter(o=>o.workoutId===plan.id && o.itemId===exercise.id &&
+  const captured=state.startOrigins?.filter(row=>row.transferId===session.transferId && row.workoutId===plan.id &&
+    row.version===plan.version && row.itemId===exercise.id);
+  if(!captured?.length) return [];
+  const matches=state.coachOrigins.filter(o=>captured.some(row=>row.decisionId===o.decisionId && row.field===o.field) && o.workoutId===plan.id && o.itemId===exercise.id &&
     o.from<=plan.version && (o.until===null || o.until>=plan.version));
   return matches.flatMap(origin=>{
     const decision=state.coachDecisions.find(d=>d.id===origin.decisionId);

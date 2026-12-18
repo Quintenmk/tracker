@@ -10,6 +10,14 @@ import {digest,requestById,referenceToken,sameRef,sourceRef,sourceSession,transf
 
 export const replyLimit=200000;
 export const canonicalReply=text=>text.replace(/\r\n?/g,"\n").trim();
+// Structural parsing and the asynchronous consistency check have separate jobs.
+// Never keep an IndexedDB transaction open while hashing an imported file.
+export async function intactReplies(state) {
+  for(const row of state.coachFeedback ?? []) {
+    if(row.parse!=="removed" && await digest(canonicalReply(row.original))!==row.digest) return false;
+  }
+  return true;
+}
 export const feedbackById=(state,id)=>state.coachFeedback?.find(item=>item.id===id);
 export const reviewFor=(state,id)=>state.coachReviews?.find(item=>item.feedbackId===id);
 export const decisionsFor=(state,id)=>(state.coachDecisions ?? []).filter(item=>item.feedbackId===id);
@@ -31,6 +39,27 @@ export function readOptions(original,state,requestId=null) {
     return {parse:"unverified",options:[]};
   }
 }
+function eligibleRequest(state,row,id) {
+  const request=requestById(state,id);
+  return request?.preferences.protocol==="tracker-feedback-v2" && sameRef(request.source,row.source);
+}
+export function canRebind(state,row,id) {
+  if(row?.parse!=="unverified" || !row.requestId || row.requestId===id ||
+    !sameRef(sourceRef(sourceSession(state,row.source)),row.source) || !eligibleRequest(state,row,id) ||
+    !sameRef(requestById(state,row.requestId)?.source,row.source) ||
+    reviewFor(state,row.id)?.status!=="advice" || decisionsFor(state,row.id).some(d=>d.outcome!=="advice")) return false;
+  const parsed=readOptions(row.original,state,id);
+  return parsed.parse==="verified" && parsed.options.length>0 && parsed.options.every(option=>Array.isArray(option.map));
+}
+export function rebindReply(state,expected,id,now=new Date()) {
+  const row=feedbackById(state,expected.id);
+  if(!sameData(row,expected) || !canRebind(state,row,id))
+    throw new RangeError(t("Check the original reply and request again.","请重新核对原回复和请求。"));
+  row.rebound={from:row.requestId,at:now.toISOString()};
+  Object.assign(row,readOptions(row.original,state,id),{requestId:id});
+  decideAdvice(state,row.id,"reopened","",now);
+}
+
 export function prose(row) {
   if(row.parse!=="verified") return row.original;
   const text=row.original.replace(/^`{3}(?:json)?[^\S\r\n]*\r?\n[\s\S]*?^`{3}[^\S\r\n]*$/im,"").trim();
@@ -92,7 +121,10 @@ export {sameData} from "./coach-fields.js";
 function validFeedbackRow(row,state) {
   if(!validToken(row?.id) || !instant(row?.receivedAt) || !validRef(row?.source)) return false;
   if(row.parse==="removed") return fields(row,["id","source","receivedAt","parse"]);
-  if (!fields(row,["id","source","requestId","language","receivedAt","original","digest","parse","options"]) ||
+  if(row.rebound!==undefined && (!fields(row.rebound,["from","at"]) || !instant(row.rebound.at) ||
+    row.rebound.from===row.requestId || !sameRef(requestById(state,row.rebound.from)?.source,row.source) ||
+    !eligibleRequest(state,row,row.requestId) || row.parse!=="verified" || !row.options?.every?.(o=>Array.isArray(o?.map)))) return false;
+  if (!fields(row,["id","source","requestId","language","receivedAt","original","digest","parse","options",...(row.rebound?["rebound"]:[])]) ||
     !(row.requestId===null || validToken(row.requestId) && sameRef(requestById(state,row.requestId)?.source,row.source)) ||
     !languages.includes(row.language) || !goodText(row.original) || !validDigest(row.digest) || !Array.isArray(row.options)) return false;
   if(row.parse==="unverified") return row.options.length===0;
@@ -109,6 +141,7 @@ export function validFeedback(state) {
   const contents=new Set();
   for(const row of rows) {
     if(row.parse==="removed") continue;
+    if(row.rebound && !decisions.some(d=>d.feedbackId===row.id && d.outcome==="reopened" && d.at===row.rebound.at)) return false;
     const key=JSON.stringify([row.source.transferId,row.source.revision,canonicalReply(row.original)]);
     if(contents.has(key)) return false;
     contents.add(key);

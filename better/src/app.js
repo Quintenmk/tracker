@@ -84,6 +84,7 @@ function openAdvice(id) {
   go("advice");
 }
 let backupCandidate;
+import {intactReplies} from "./coach-feedback.js";
 let backupMode="replace";
 let resetStep = 0;
 let completedSession;
@@ -1171,6 +1172,13 @@ function backupPanel() {
       notice.textContent = t("Reading backup…","正在读取备份…");
       try {
         const parsed = decodeBackup(await file.text());
+        const consistent=adding || await intactReplies(parsed);
+        if(request!==reading || !picker.isConnected) return;
+        if(!consistent) {
+          notice.textContent=t("A saved answer differs from its checksum. Nothing was replaced. Keep the file and use Add finished workouts to recover validated sessions.",
+            "保存的回复与校验值不符。未替换数据。请保留文件，使用添加已完成训练恢复通过验证的记录。");
+          return;
+        }
         await saveQueue;
         if (request !== reading || !picker.isConnected) return;
         backupCandidate = parsed;

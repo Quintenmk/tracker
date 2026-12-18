@@ -1,3 +1,4 @@
+import { conflictingObservation } from "./result-quality.js";
 import { unfinishedChestSet, finishChestSet } from "./chest-press.js";
 import { pendingSets, activeClock } from "./pending-sets.js";
 import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
@@ -369,7 +370,7 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
     return true;
   } else if (action === "save" && draft.phase === "confirm") {
     const result = measuredResult(plan,set,draft);
-    if (!result) return false;
+    if (!result || conflictingObservation(result)) return false;
     if (session.setTargets?.[setId] && liveResultDiffers(session.snapshot.exercises.find(item => item.id === exerciseId),result))
       result.status = "modified";
     if (session.ui.chestPress?.[set.id]?.phase === "ready") delete session.ui.chestPress[set.id];

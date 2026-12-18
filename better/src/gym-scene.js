@@ -832,6 +832,11 @@ function draw(canvas, options, pose, location) {
 
 let departingCamera;
 const limit = (value,min,max) => Math.min(max,Math.max(min,value));
+// Never treat an interpolated position or superseded destination as seated.
+export function nextSelectorTween(active,from,start) {
+  return active || from==null ? null : {from,previous:from,start};
+}
+
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const directSelector = options => document.documentElement.dataset.version === "better" &&
   (options.view === "stack" || options.equipmentFocus);
@@ -858,14 +863,19 @@ export function gymScene(options = {}) {
         this.observer.observe(this);
         this.listeners = new AbortController();
         const listen = (event, fn) => this.addEventListener(event, fn, {signal:this.listeners.signal});
-        const syncVisibility=() => {
+        const syncVisibility=()=> {
           if (document.hidden) {
+            if(this.options.demo) this.cueStart=this.pausedAt=null;
             cancelAnimationFrame(this.frame);
             this.frame=0;
           } else this.redraw();
         };
         document.addEventListener("visibilitychange",syncVisibility,{signal:this.listeners.signal});
-        matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",() => this.redraw(),{signal:this.listeners.signal});
+        matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",()=>{
+          this.pinTween=this.pinMotion=this.setupTween=this.cueStart=this.pausedAt=null;
+          this.options.motionCue=null;
+          this.redraw();
+        },{signal:this.listeners.signal});
         this.canvas.addEventListener("contextlost", () => this.canvasUnavailable(), {signal:this.listeners.signal});
         this.canvas.addEventListener("contextrestored", () => {
           this.classList.remove("gym-no-canvas");
@@ -1005,8 +1015,10 @@ export function gymScene(options = {}) {
         const newStack=Object.hasOwn(options,"profileId") && this.options?.profileId !== options.profileId;
         if (newStack || options.plateIndex === null) this.pinTween=null;
         if (!newStack && options.plateIndex >= 0 && options.plateIndex != null && previous && oldPin !== options.plateIndex && !reducedMotion()) {
-          this.pinTween={from:this.pinMotion?.row ?? oldPin ?? options.plateIndex, previous:oldPin, start:performance.now()};
+          this.pinTween=nextSelectorTween(this.pinTween,oldPin,performance.now());
+          this.pinMotion=null;
         }
+        if(options.demoView && options.demoView!==this.options?.demoView) this.orbit=0;
         this.options = {view:"station", ...this.options, ...options};
         if ((oldRoute && oldRoute!==this.options.route) || (oldExercise && oldExercise!==this.options.exerciseId)) {
           this.options={...this.options,motionCue:null,demo:false,demoPose:0};
@@ -1037,7 +1049,7 @@ export function gymScene(options = {}) {
         }
         if (destinationChanged || setup?.profileId!==oldSetup?.profileId) this.setupTween=null;
         else if(setup && oldSetup && JSON.stringify(setup)!==JSON.stringify(oldSetup) && !reducedMotion()) {
-          this.setupTween={from:oldSetup,start:performance.now()};
+          this.setupTween=nextSelectorTween(this.setupTween,oldSetup,performance.now());
         }
         if(destinationChanged || oldNext!==this.options.nextStationId || oldFrom!==this.options.fromStationId || oldRest!==this.options.restCue) this.routeStart=performance.now();
         if (destinationChanged) {
@@ -1061,6 +1073,7 @@ export function gymScene(options = {}) {
         else this.setRow(this.row ?? 3);
         if (oldPhase !== this.options.phase || exerciseChanged || this.options.motionCue == null) this.cueStart=null;
         if (this.options.view === "station" && this.options.motionCue != null && this.options.motionCue !== oldCue) {
+          this.pausedAt=null;
           this.cueStart=performance.now();
         }
         if (oldPhase !== this.options.phase && !destinationChanged) {
@@ -1101,7 +1114,7 @@ export function gymScene(options = {}) {
           let state=goal ? "active" : "ready";
           if (easing) state="moving";
           if (this.cueStart != null) {
-            const elapsed=limit((now-this.cueStart)/(this.options.demo?2500:1400),0,1);
+            const elapsed=limit(((this.pausedAt ?? now)-this.cueStart)/(this.options.demo?2500/(this.playRate || 1):1400),0,1);
             if (still) {
               this.armPosition=1;
               state="preview";
@@ -1109,7 +1122,7 @@ export function gymScene(options = {}) {
               this.armPosition=["box-surface","takeoff-line"].includes(this.motion?.family) ? Math.min(1,elapsed/.80) : Math.sin(Math.PI*elapsed)**2;
               beltTravel=elapsed;
               state="moving";
-              this.redraw();
+              if(this.pausedAt==null) this.redraw();
             } else this.cueStart=null;
           }
           if(this.options.demo && this.cueStart==null) {
@@ -1227,6 +1240,7 @@ export function gymScene(options = {}) {
       }
       disconnectedCallback() {
         if (this.pose && !this.options.demo) departingCamera={pose:this.pose,time:performance.now(),armPosition:this.armPosition,stationId:this.location.station?.id,view:this.options.view,roomId:this.location.room.id};
+        this.cueStart=this.pausedAt=null;
         this.listeners?.abort();
         this.threePress?.dispose();
         this.threePress=null;

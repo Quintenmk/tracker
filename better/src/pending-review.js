@@ -88,7 +88,10 @@ export function pendingReview(session, entries, resolve, keep) {
       const plan = original && effectiveExercise(session,original,item.setId);
       const n = item.ordinal;
       const name = plan ? exerciseName(plan) : t("Unlinked entry","未关联的记录");
-      const summary = [name,n && t("Set "+n,"第 "+n+" 组"),values(item,plan),
+      const identity=[original && (item.index+1)+". "+name,!original && name,n && t("Set "+n,"第 "+n+" 组")].filter(Boolean).join(" · ");
+      const description=values(item,plan);
+      const summary = [identity,description || (item.source==="entry" && !item.recorded &&
+        t("No values shown. Return to check settings or discard this draft.","未显示数值。返回检查设置或丢弃这份草稿。")),
         item.phase === "active" ? t("In progress","进行中") : t("Draft","草稿")].filter(Boolean).join(" · ");
       const conflict = item.orphan || item.recorded && item.source!=="entry" || item.duplicate;
       const discard = n ? t("Discard set "+n+" entry","丢弃第 "+n+" 组草稿") : t("Discard unlinked draft","丢弃未关联的草稿");
@@ -98,10 +101,10 @@ export function pendingReview(session, entries, resolve, keep) {
         item.recorded && h("p",{},setLine(n,item.recorded,original,session.actual.exercises.find(row=>row.exerciseId===original.id),true)),
         item.duplicate && h("p",{},item.source === "chest" ? t("Chest press station","推胸训练区") : t("Exercise console","动作控制台")),
         !conflict && (!active || active === item) &&
-          h("button",{type:"button",className:"primary full",onClick:()=>resolve(item,false)},t("Return to set","返回本组")),
-        h("details",{},h("summary",{},discard),
+          h("button",{type:"button",className:"primary full","aria-label":t("Return to set","返回本组")+" · "+identity,onClick:()=>resolve(item,false)},t("Return to set","返回本组")),
+        h("details",{},h("summary",{"aria-label":discard+" · "+identity},discard),
           h("p",{},t("Remove only this draft? ","仅删除这份草稿？") + summary),
-          h("button",{type:"button",className:"danger full",onClick:()=>resolve(item,true)},t("Confirm discard","确认丢弃"))));
+          h("button",{type:"button",className:"danger full","aria-label":t("Confirm discard","确认丢弃")+" · "+identity,onClick:()=>resolve(item,true)},t("Confirm discard","确认丢弃"))));
     }),
     h("button",{type:"button",onClick:keep},t("Keep workout open","保持训练进行中")));
 }

@@ -1,5 +1,5 @@
 // Review input: outputs/council/animation.md. Keep stable exercise IDs, never sheet numbers.
-export const motionReviewVersion = 1;
+export const motionReviewVersion = 2;
 export const motionReviews = Object.freeze([
   ["arnold-press", "adjustable-bench", "B"],
   ["chest-row", "adjustable-bench", "B"],
@@ -128,7 +128,7 @@ function illustration(exerciseId,variant,renderer) {
 }
 illustration("chest-press","press-v1","three");
 illustration("pec-cable","g3-ms20-v1","authored-cable");
-illustration("cable-rear-delt","g3-ms20-v1","authored-cable");
+// Crossed cables and obscured hands need independent review before use.
 
 export function previewExample(id) {
   return examples.get(id) ?? null;

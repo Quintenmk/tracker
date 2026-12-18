@@ -49,7 +49,7 @@ export function sessionPosition(session) {
 export function countSummary(session) {
   const {saved,missing,deferred,pending}=sessionPosition(session);
   return [t(saved+" recorded",saved+" 组已记录"),t(missing+" missing",missing+" 组未记录"),
-    t(deferred+" deferred",deferred+" 组暂缓"),pending && t(pending+" pending",pending+" 组待处理")].filter(Boolean).join(" · ");
+    t(deferred+" deferred",deferred+" 组暂缓"),pending && t("Draft on set ","草稿所在组 ")+pendingSets(session).map(item=>(item.index+1)+"."+item.ordinal).join(", ")].filter(Boolean).join(" · ");
 }
 function draftDetails(state,session) {
   const {next,last,recent}=sessionPosition(session);

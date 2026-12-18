@@ -1,3 +1,4 @@
+import {previewSetting} from "./station-references.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { equipmentProfile } from "./equipment-profiles.js";
@@ -52,6 +53,7 @@ export function chestSetupGuide(id) {
   if (!reference) return null;
   return h("details", {"data-chest-reference":id},
     h("summary", {}, t("Identify and set up this machine","识别并调节这台器械")),
+    previewSetting("chest-press"),
     reference.notes.map(note => h("p",{},note)),
     h("details", {}, h("summary", {}, t("Reference documents","参考资料")),
       h("ul",{},reference.sources.map(([label,href]) => h("li",{},
@@ -68,48 +70,11 @@ export function chestHowTo() {
     ["seat", t("Seat the pin", "将插销插到底"),
       t("Push the pin fully into that hole. Read the marking on that row and record the unit you used.", "将插销完全插入该孔，读取同一行的刻度，并记录使用的单位。")]
   ];
-  const video = h("video", {hidden:true, muted:true, playsInline:true, controls:true,
-    preload:"none", "aria-label":t("Moving the selector pin", "移动配重插销")});
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const play = h("button", {type:"button"}, t("Play pin movement", "播放插销示范"));
-  // The gym can replace an open station while the athlete browses. Release
-  // the playback and motion listener as soon as its controls leave the page.
-  if (!customElements.get("tracker-pin-demo")) customElements.define("tracker-pin-demo", class extends HTMLElement {
-    connectedCallback() { this.connectMedia?.(); }
-    disconnectedCallback() { this.disconnectMedia?.(); }
-  });
-  const media = h("tracker-pin-demo", {}, play, video);
-  const panel = h("details", {className:"chest-how-to"},
+  // Withdrawal clearance has not been verified. Keep the written steps.
+  return h("details", {className:"chest-how-to"},
     h("summary", {}, t("How to set up", "如何设置器械")),
+    previewSetting("chest-press"),
     h("ol", {className:"chest-setup-steps"}, steps.map(([file, title, caption]) =>
-      h("li", {}, h("img", {src:asset(file + ".webp"), width:500, height:300, loading:"lazy", alt:""}),
-        h("div", {}, h("strong", {}, title), h("p", {}, caption))))), media);
-  const stop = () => {
-    video.pause();
-    video.hidden = true;
-    play.hidden = motion.matches || !video.canPlayType("video/webm");
-  };
-  function motionChanged() {
-    if (motion.matches) stop();
-    else play.hidden = !video.hidden || !video.canPlayType("video/webm");
-  }
-  media.connectMedia = () => {
-    motionChanged();
-    motion.addEventListener("change", motionChanged);
-  };
-  media.disconnectMedia = () => {
-    motion.removeEventListener("change", motionChanged);
-    stop();
-  };
-  panel.addEventListener("toggle", () => { if (!panel.open) stop(); });
-  play.addEventListener("click", async () => {
-    if (motion.matches) return;
-    if (!video.src) video.src = asset("pin-demo.webm");
-    video.currentTime = 0;
-    play.hidden = true;
-    video.hidden = false;
-    try { await video.play(); } catch { stop(); }
-  });
-  video.addEventListener("ended", stop);
-  return panel;
+      h("li", {}, file!=="select" && h("img", {src:asset(file + ".webp"), width:500, height:300, loading:"lazy", alt:""}),
+        h("div", {}, h("strong", {}, title), h("p", {}, caption))))));
 }

@@ -213,7 +213,13 @@ export function startNamedSession(state, workoutId, now = new Date()) {
   if (!workout || workout.archived || !workout.items.length) {
     throw new RangeError("Add at least one exercise or activity to start this workout.");
   }
-  return openDraft(state, "Workout", namedWorkoutSnapshot(state, workout), `workout-v${workout.version}`, now);
+  const session=openDraft(state, "Workout", namedWorkoutSnapshot(state, workout), `workout-v${workout.version}`, now);
+  for(const origin of state.coachOrigins ?? []) {
+    if(origin.workoutId!==workout.id || origin.until!==null || origin.from>workout.version) continue;
+    const {decisionId,itemId,field}=origin;
+    (state.startOrigins??=[]).push({transferId:session.transferId,workoutId:workout.id,version:workout.version,decisionId,itemId,field});
+  }
+  return session;
 }
 
 function openDraft(state, day, snapshot, planVersion, now) {
@@ -266,6 +272,7 @@ export function removePausedSession(state, id) {
 
 function releaseCalendarSlot(state, session) {
   if (!session.transferId) return;
+  if(state.startOrigins) state.startOrigins=state.startOrigins.filter(row=>row.transferId!==session.transferId);
   const slot = state.calendarSlots?.find(item => item.sessionTransferId === session.transferId);
   if (slot) delete slot.sessionTransferId;
 }

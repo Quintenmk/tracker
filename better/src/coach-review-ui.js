@@ -123,7 +123,7 @@ export function optionReview(state,id,{save,latest,note}) {
       }},h("option",{value:""},t("Choose a source","选择来源")),sourceItems.map((item,k)=>{
         const alias=itemAlias(k);
         return h("option",{value:alias,disabled:c.rows.some(other=>other!==r && other.selection.source===alias)},
-          alias+" · "+exerciseName(item));
+          alias+" · "+(k+1)+". "+exerciseName(item)+" · "+setTarget(item));
       }),h("option",{value:"new"},t("New exercise","新增动作")));
       selection.value=r.selection.source;
       mount.append(evidence(c,r,gym,h("label",{className:"field"},t("Link item ","关联第 ")+(r.index+1)+t(" to"," 项至"),selection)));

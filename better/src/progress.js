@@ -394,7 +394,7 @@ function testsSection(tests, standard, openSession) {
 
 const exercisesByName = new Map(exerciseCatalog({}).map(exercise => [exercise.name,exercise.id]));
 
-function loadClassifier(state) {
+export function loadClassifier(state) {
   const catalogue=exerciseCatalog(state);
   const byId=new Map(catalogue.map(item=>[item.id,item]));
   const byName=new Map(catalogue.map(item=>[item.name,item]));

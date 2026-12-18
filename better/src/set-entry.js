@@ -1,3 +1,4 @@
+import { conflictingObservation } from "./result-quality.js";
 import { chestStackProfile, isChestPress, validChestPin, pinValue, pinMarkings } from "./chest-press.js";
 import { effectiveExercise } from "./exercise-swaps.js";
 import { isDualCableSetup } from "./equipment-selection.js";
@@ -184,7 +185,7 @@ function repeatResult(session,{plan,original,slot,entry,raw}) {
   if (!plan.target && source.load) return null;
   if (source.chestPin && (!isChestPress(plan) || !validChestPin(source.chestPin,chestStackProfile(session,plan),source.load))) return null;
   if (["machine setting","cable stack"].includes(plan.target?.basis) && !source.chestPin && source.equipmentSelection?.value==null) return null;
-  if (source.equipmentSelection?.secondStack || !validRecordedEquipment(original,source)) return null;
+  if (source.equipmentStackCount===2 || isDualCableSetup(plan.catalogId ?? plan.id,source.equipmentSelection) || source.equipmentSelection?.secondStack || !validRecordedEquipment(original,source)) return null;
   const result={plannedSetId:slot.id,ordinal:slot.ordinal,status:"completed",method:"entered",exercise:plan.name,equipment:plan.equipment,reps:source.reps};
   for (const key of ["load","actualCatalogId","chestPin","equipmentSelection","equipmentModel"]) {
     if (source[key]!=null) result[key]=structuredClone(source[key]);
@@ -258,6 +259,24 @@ function enteredResult(session,resolved,partial) {
 }
 
 const preferences=settings=>[settings.loadUnit ?? "kg",settings.chestStackId,settings.autoRest!==false,settings.language];
+// Scalar reuse has no authority to change a machine, marking or second tower.
+export function loadOffer(session,address,raw) {
+  const resolved=resolve(session,address);
+  if (!resolved || !validEditor(session,resolved,raw) || resolved.existing ||
+      raw.equipmentSelection || raw.chestPin || raw.fields.load || raw.before) return null;
+  const {slot,entry,plan,original}=resolved;
+  const prior=original.sets.find(row=>row.ordinal===slot.ordinal-1);
+  const source=prior && entry.sets.find(row=>row.plannedSetId===prior.id && row.ordinal===prior.ordinal);
+  const load=source?.load;
+  if (!load || !(load.value>0) || !["completed","modified"].includes(source.status) ||
+      source.exercise!==plan.name || source.equipmentSelection || source.chestPin || source.equipmentModel ||
+      source.equipmentStackCount || session.ui?.setEntries?.[prior.id] ||
+      effectiveExercise(session,original,prior.id).catalogId!==plan.catalogId ||
+      load.unit!==raw.unit || load.basis!==plan.target?.basis || (raw.loadBasis ?? plan.target?.basis)!==load.basis ||
+      !["per hand","barbell total","single dumbbell","total with bar","total","added plates"].includes(load.basis)) return null;
+  return {load,key:JSON.stringify([address,source,plan,raw])};
+}
+
 export function prepareSet(session,address,mode="enter",settings={},aim=null) {
   const resolved=resolve(session,address);
   if (!resolved) return null;
@@ -276,7 +295,8 @@ export function prepareSet(session,address,mode="enter",settings={},aim=null) {
       ...(plan.plannedName && {actualCatalogId:plan.catalogId,exercise:plan.name,equipment:plan.equipment}),
       ...(raw?.fields.reason?.trim() && {reason:raw.fields.reason.trim()})};
   } else if (correction || mode==="enter" || mode==="partial") result=enteredResult(session,resolved,mode.endsWith("partial"));
-  if (!result) return null;
+  if (!result || conflictingObservation(result)) return null;
+  if(plan.catalogId==="leg-press" && result.load && !["machine setting","added plates"].includes(result.load.basis)) return null;
   if (result.status!=="skipped" && (plan.plannedName || liveResultDiffers(plan,result) || liveResultDiffers(original,result))) result.status="modified";
   const evidence=setEvidence(plan,result);
   const caption=resultCaption(result);
@@ -308,7 +328,7 @@ export function commitSet(session,command,settings={},activatedAt=Date.now()) {
     startSetRest(session,plan,slot,activatedAt);
   const ui=session.ui ??= {};
   delete ui.swapUndo;
-  ui.recentResult={setId:slot.id};
+  ui.recentResult={setId:slot.id,...(existing && {corrected:true})};
   if (existing) delete ui.lastLog;
   else {
     ui.lastLog={address:{...command.address},key:JSON.stringify(result),dependencies:undoDependencies(session,{original,plan,entry})};
