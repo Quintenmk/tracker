@@ -1,3 +1,4 @@
+import { addressFor, discardEntry } from "./set-entry.js";
 import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { chestStackName, term } from "./terms.js";
@@ -16,8 +17,12 @@ export function resolveEntry(session, item, discard) {
   const {source,index,setIndex,exerciseId,setId,recorded,orphan,duplicate} = entry;
   const plan = session.snapshot.exercises[index];
   if (!discard) {
-    if (recorded || orphan || duplicate) throw new PendingSetError();
-    session.cursor = {view:"exercise",exerciseId,setIndex,...(source === "live" && {equipmentConsole:true})};
+    if (recorded && source!=="entry" || orphan || duplicate) throw new PendingSetError();
+    session.cursor = {view:"exercise",exerciseId,setIndex,...(source==="entry" && {layout:"list"}),...(source === "live" && {equipmentConsole:true})};
+    return;
+  }
+  if (source==="entry") {
+    if (!discardEntry(session,addressFor(session,exerciseId,setId))) throw new PendingSetError();
     return;
   }
   // Old, inconsistent drafts have no writable station slot. Only remove the
@@ -63,6 +68,10 @@ function values(item,plan) {
   }
   for (const flag of raw.landingFlags ?? []) parts.push(t("Jump ","跳跃 ")+flag.jump+" "+
     (flag.kind === "hard" ? t("hard landing","落地过重") : t("unstable landing","落地不稳")));
+  for (const [side,why] of Object.entries(raw.omittedSides ?? {}))
+    parts.push((side==="left"?t("Left skipped","跳过左侧"):t("Right skipped","跳过右侧"))+(why?" · "+why:""));
+  if (raw.uncertain) parts.push(t("Time uncertain","时间不确定"));
+  if (raw.chestPin) parts.push(t("Pin row ","插销位置 ") + (raw.chestPin.row+1) + (raw.chestPin.addOn ? t(" + add-on"," + 附加配重") : ""));
   if (raw.pinRow != null) parts.push(t("Pin row ","插销位置 ") + (raw.pinRow+1) + (raw.addOn ? t(" + add-on"," + 附加配重") : ""));
   if (raw.equipmentSelection?.secondStack) parts.push(t("Second stack","第二个配重塔") + " " +
     [raw.equipmentSelection.secondStack.value,term(raw.equipmentSelection.unit)].join(" "));
@@ -81,7 +90,7 @@ export function pendingReview(session, entries, resolve, keep) {
       const name = plan ? exerciseName(plan) : t("Unlinked entry","未关联的记录");
       const summary = [name,n && t("Set "+n,"第 "+n+" 组"),values(item,plan),
         item.phase === "active" ? t("In progress","进行中") : t("Draft","草稿")].filter(Boolean).join(" · ");
-      const conflict = item.orphan || item.recorded || item.duplicate;
+      const conflict = item.orphan || item.recorded && item.source!=="entry" || item.duplicate;
       const discard = n ? t("Discard set "+n+" entry","丢弃第 "+n+" 组草稿") : t("Discard unlinked draft","丢弃未关联的草稿");
       return h("article",{className:"card stack","data-pending-set":item.source},
         h("strong",{},summary),

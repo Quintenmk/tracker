@@ -34,7 +34,7 @@ export function canEditSessionTarget(session, plan, slot) {
   if (session.status !== "draft" || !slot) return false;
   const entry = session.actual.exercises.find(item => item.exerciseId === plan.id);
   const live = session.ui?.liveEffort;
-  return !!entry && !entry.sets.some(set => set.plannedSetId === slot.id) &&
+  return !!entry && !session.ui?.setEntries?.[slot.id] && !entry.sets.some(set => set.plannedSetId === slot.id) &&
     !(live?.setId === slot.id && live.phase !== "ready") &&
     !["active","confirm"].includes(session.ui?.chestPress?.[slot.id]?.phase);
 }

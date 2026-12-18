@@ -1,6 +1,6 @@
 import { classifyResult } from "./result-quality.js";
 import { compareSessions } from "./chronology.js";
-import { requireClear } from "./pending-sets.js";
+import { requireClear, activeClock, recoverPausedClock, PendingSetError } from "./pending-sets.js";
 import {
   DEFAULT_PROGRAM_ID, exerciseCatalog, EXERCISE_SPECS, getProgramSettings, isProgramDayConfigured,
   listPrograms, NEGATIVES, PROGRAM_DAYS, selectedProgram, STRICT,
@@ -238,6 +238,7 @@ function openDraft(state, day, snapshot, planVersion, now) {
 
 export function pauseSession(state) {
   if (!state.draft) return null;
+  if (activeClock(state.draft)) throw new PendingSetError();
   const draft = state.draft;
   (state.pausedDrafts ??= []).push(draft);
   state.draft = null;
@@ -250,6 +251,7 @@ export function resumeSession(state, id) {
   const index = paused.findIndex((draft) => draft.id === id);
   if (index < 0) return null;
   [state.draft] = paused.splice(index, 1);
+  recoverPausedClock(state.draft);
   return state.draft;
 }
 
@@ -936,6 +938,9 @@ export function finishSession(state, now = new Date()) {
     delete session.ui.endedExercises;
     delete session.ui.chestPress;
     delete session.ui.liveEffort;
+    delete session.ui.setEntries;
+    delete session.ui.lastLog;
+    delete session.ui.positions;
     if (Object.keys(session.ui.setVariations ?? {}).length) session.setVariations = {...session.ui.setVariations};
     delete session.ui.setVariations;
     delete session.ui.swapUndo;

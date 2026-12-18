@@ -32,6 +32,7 @@ export function pendingSets(session) {
   const live = session.ui.liveEffort;
   if (live) add("live",live.setId,live);
   for (const [id,entry] of Object.entries(session.ui.chestPress ?? {})) add("chest",id,entry);
+  for (const [id,entry] of Object.entries(session.ui.setEntries ?? {})) add("entry",id,entry);
   for (const entry of entries) entry.duplicate = entries.some(other => other !== entry && other.setId === entry.setId);
   return entries.sort((a,b) => a.index-b.index || a.setIndex-b.setIndex);
 }
@@ -50,4 +51,21 @@ export function reviewKey(state) {
 
 export function requireReview(state, key) {
   if (!state.draft || reviewKey(state) !== key) throw new PendingSetError();
+}
+
+// A phone lock leaves a running effort intact. Only a deliberate change of
+// workout crosses this boundary. Historic paused records lack a pause time.
+export function activeClock(session) {
+  return pendingSets(session).find(item=>item.phase==="active" && !item.orphan && !item.recorded);
+}
+
+export function recoverPausedClock(session) {
+  const running=activeClock(session);
+  if (!running) return;
+  const {raw,exerciseId,setIndex}=running;
+  raw.phase="confirm";
+  raw.finishedAt=raw.startedAt;
+  raw.uncertain=true;
+  raw.interrupted=true;
+  session.cursor={view:"exercise",exerciseId,setIndex};
 }

@@ -20,7 +20,7 @@ export function skipTimer(timer, now = Date.now()) {
 }
 
 export function startSetRest(session, exercise, set, now = Date.now()) {
-  if (session.restStartedFor?.includes(set.id)) return;
+  if (session.restStartedFor?.includes(set.id) || session.timer && session.timer.kind!=="rest") return;
   const timer = startTimer("rest", set.id, exercise.restS?.min, now);
   if (!timer) return;
   (session.restStartedFor ??= []).push(set.id);
@@ -28,7 +28,7 @@ export function startSetRest(session, exercise, set, now = Date.now()) {
 }
 
 export function clearSetRest(session, set) {
-  if (session.timer?.key === set.id) delete session.timer;
+  if (session.timer?.kind==="rest" && session.timer.key === set.id) delete session.timer;
   if (session.restStartedFor) session.restStartedFor = session.restStartedFor.filter(id => id !== set.id);
 }
 
@@ -100,7 +100,7 @@ export function watchTimer(timer, paint) {
     const seconds = remainingSeconds(timer);
     paint(seconds);
     if (seconds > 0) return;
-    if (wasRunning && timer.skippedAt == null && Date.now() - timer.endsAt < 2000) alertReady();
+    if (wasRunning && timer.skippedAt == null && !globalThis.document?.hidden && Date.now() - timer.endsAt < 1000) alertReady();
     wasRunning = false;
     stop();
   };

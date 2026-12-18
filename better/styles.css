@@ -504,3 +504,66 @@ body { background: #222929; }
     #gym-hud .wordmark { color:var(--ink); font-size:.82rem; text-shadow:none; }
   }
 }
+
+/* The same set controls in the exercise list and at either station. */
+.set-workspace,.set-workspace .entry-form,.set-workspace .entry-heading,.set-workspace .entry-card {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.55rem; min-width:0;
+  color:var(--ink); text-align:left; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.set-workspace * { min-width:0; max-width:100%; }
+.set-workspace :is(button,input,select,summary) {
+  white-space:normal; overflow-wrap:anywhere; min-width:48px; min-height:48px; line-height:1.28;
+}
+.set-workspace :is(button,summary) { padding:.48rem .6rem; font-size:.91rem; }
+.set-workspace summary { display:flex; align-items:center; gap:.3rem; cursor:pointer; }
+.set-workspace summary::after { content:"+"; color:var(--brand); margin-inline-start:auto; }
+.set-workspace details[open]>summary::after { content:"−"; }
+.set-workspace :is(p,h1,h2,.field) { margin:0; }
+.entry-heading header,.entry-tools,.entry-record,.entry-receipt,.entry-measure { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+.entry-heading header,.entry-record { justify-content:space-between; }
+.entry-heading header strong,.entry-record span { flex:1 1 5rem; }
+.entry-tools>* { flex:1 1 4.5rem; }
+.entry-jump { display:flex; position:relative; gap:5px; overflow:auto; padding:4px; margin:-4px; scrollbar-width:thin; overscroll-behavior-x:contain; }
+.entry-jump button { flex:1 0 48px; border-radius:.6rem; font-weight:700; }
+.entry-jump button[aria-current] { color:var(--brand); border-color:currentColor; background:var(--soft); }
+.entry-jump i { font-style:normal; color:var(--complete); margin-inline-start:.12rem; }
+.entry-jump .jump-name,.entry-jump .jump-status { display:none; }
+.entry-pending { text-align:left; color:var(--warning); }
+#app .entry-title h1 { font-size:clamp(1.45rem,6.6vw,1.9rem); margin:.35rem 0 .2rem; line-height:1.1; letter-spacing:-.03em; }
+.entry-title small,.set-workspace .basis { color:var(--muted); font-weight:580; }
+.entry-progress { display:flex; gap:3px; }
+.entry-progress i { flex:1; height:4px; background:var(--line); border-radius:4px; }
+.entry-progress [data-done="yes"] { background:var(--brand); }
+.set-workspace .entry-target { font-size:.95rem; line-height:1.4; }
+.set-workspace .entry-card { border-radius:1rem; background:var(--card); padding:10px; border:1px solid var(--line); }
+.set-workspace .entry-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr)); gap:.45rem; align-items:end; }
+.entry-grid small { grid-column:1/-1; }
+.entry-measure { align-items:end; gap:3px; }
+.entry-measure label { flex:1 1 3.2rem; }
+.entry-measure .field>span { font-size:.85rem; }
+.entry-measure :is(input,select) { padding:.4rem .3rem; background:var(--paper); color:var(--ink); font-size:1.05rem; width:100%; }
+.entry-measure select { flex:0 1 3.65rem; }
+.entry-measure input { font-weight:650; }
+#app .set-workspace .entry-log { min-height:56px; padding:.7rem; font-size:1.05rem; width:100%; color:var(--on-brand);
+  background:var(--brand); border-color:transparent; font-weight:740; touch-action:manipulation; scroll-margin-block:8px; }
+.entry-receipt { border-block:1px solid var(--line); padding-block:.4rem; }
+.entry-receipt strong { flex:1 1 9rem; color:var(--complete); }
+.entry-rest { flex:1 1 6rem; }
+.entry-rest summary { color:var(--complete); font-weight:700; }
+.entry-rest[open] { flex-basis:100%; }
+.set-workspace .entry-warning { font-size:.9rem; color:var(--warning); }
+.entry-details,.entry-records { border-top:1px solid var(--line); }
+.entry-details[open]>.entry-tools { margin-top:.4rem; }
+.entry-record { padding-block:.25rem; }
+.entry-record + .entry-record { border-top:1px solid var(--line); }
+#app .set-workspace .checkbox-field { display:flex; align-items:center; gap:.6rem; min-height:48px; }
+#app .set-workspace input[type=checkbox] { width:1.4rem; min-width:1.4rem; height:1.4rem; min-height:1.4rem; flex:none; }
+html[data-version="better"] #phone-content main:has([data-set-entry]) { padding:.65rem .8rem 1.2rem; }
+@media (max-width:360px) {
+  #app .set-workspace .entry-card { padding:7px; }
+  .entry-measure label { flex-basis:48px; }
+  .entry-measure select { flex-basis:3.3rem; }
+}
+@media (max-height:460px) {
+  [data-surface="log"]:has(.set-workspace) #world-app { padding-top:5rem; }
+}

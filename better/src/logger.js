@@ -1,6 +1,8 @@
+import { renderSetEntry } from "./set-entry-ui.js";
+import { setEvidence, ordinaryLift, manualEntry, addressFor } from "./set-entry.js";
 import { h } from "./dom.js";
 import { isChestPress, unfinishedChestSet } from "./chest-press.js";
-import { requireClear, pendingSets } from "./pending-sets.js";
+import { requireClear, pendingSets, PendingSetError } from "./pending-sets.js";
 import { renderChestStation } from "./chest-station.js";
 import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
@@ -698,17 +700,7 @@ function exerciseTarget(exercise, showRest = true, showUnsetLoad = true) {
 }
 
 function completeManualSet(exercise, record) {
-  const has = value => value != null && Number.isFinite(value);
-  if (isMeasuredBlock(exercise)) return completeMeasuredResult(exercise, record);
-  if (record.equipmentStackCount === 2) return has(record.reps) && has(record.equipmentSelection?.value) && has(record.equipmentSelection?.secondStack?.value);
-  switch (exercise.kind) {
-    case "hold": return has(record.holdS);
-    case "assisted": return has(record.reps) && has(record.assistanceKg);
-    case "jumps": return has(record.reps) && has(record.heightCm);
-    case "sided":
-      return sides.every(side => has(record.sides?.[side]?.reps) && has(record.sides?.[side]?.load?.value));
-    default: return has(record.reps) && (!exercise.target || has(record.load?.value));
-  }
+  return setEvidence(exercise,record)==="complete";
 }
 
 export function editSet(session, exercise, set, transform) {
@@ -991,9 +983,8 @@ function noteField(session, actions, exercise, set, actual) {
 
 function needsSetInput(session, exercise, set) {
   const actual = actualSet(session, exercise, set);
-  if (!actual?.status) return true;
-  if (actual.status === "skipped" || actual.stoppedEarly || (liveKind(exercise) && actual.timing?.source === "device-timer")) return false;
-  return !completeManualSet(exercise, actual);
+  const evidence=setEvidence(effectiveExercise(session,exercise,set.id),actual);
+  return evidence==="missing" || (evidence==="partial" && !actual.partialConfirmed);
 }
 
 function firstOpenSet(session, exercise) {
@@ -1348,6 +1339,34 @@ export function renderLogger(session, actions) {
     if (!ended.includes(exercise.id)) ended.push(exercise.id);
     draft.cursor = null;
   }) : null;
+  const staged=exercise && session.ui?.setEntries?.[currentSet.id];
+  const legacy=working || unfinished || here?.setId===currentSet?.id || session.ui?.chestPress?.[currentSet?.id];
+  if (better && planned && currentSet) {
+    const address=addressFor(session,planned.id,currentSet.id);
+    actions={...actions,manualResult:()=>actions.update(draft=>{
+      if (!manualEntry(draft,address)) throw new PendingSetError();
+    })};
+    if (ordinaryLift(exercise) && !working && !unfinished && legacy) {
+      return h("div",{className:"card stack"},h("h1",{},exerciseName(exercise)),
+        h("p",{},t("A previous draft has unsaved values.","早先的草稿中有未保存的数据。")),
+        button(t("Continue entry","继续录入"),actions.manualResult,{className:"primary full"}),
+        button(t("Review workout","核对训练记录"),actions.finish));
+    }
+  }
+  const entry=better && planned && currentSet && !legacy && (ordinaryLift(exercise) || cursor.manualEntry || staged || result);
+  if (entry) {
+    const route=cursor.layout ?? (station ? "chest" : "station");
+    const options={...actions,wrapUp};
+    if (station && route!=="list") return renderChestStation(session,exercise,null,{
+      ...options,nextStationId:nextWorkoutStation(session,exercise,currentSet),overview:()=>open(null),
+      quick:pickPin=>renderSetEntry(session,options,planned,currentSet,{route:"chest",pickPin})});
+    if (route==="list") return renderSetEntry(session,options,planned,currentSet).root;
+    const selection=staged?.equipmentSelection ?? result?.equipmentSelection;
+    actions.onStation(place,{route:"station",exerciseId:liveExerciseId(exercise),phase:"ready",demo:false,
+      equipmentSetup:selection && equipmentSceneSetup(place.id,liveExerciseId(exercise),selection)});
+    return renderLiveStation(session,{...options,quick:()=>renderSetEntry(session,options,planned,currentSet,{route:"station"})},
+      exercise,cursor.setIndex ?? 0,{});
+  }
   if (station && (!cursor.manual || liveStation)) {
     const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(planned) + 1];
     return renderChestStation(session, exercise, unfinished, {
@@ -1478,7 +1497,7 @@ export function renderLogger(session, actions) {
   const choiceClass = actions.compact ? "compact-choice" : "card";
   return h("div", { className: actions.compact ? "logger-stack logger-compact" : "logger-stack" },
     cursor?.manualChange===currentSet?.id && currentSet && h("p",{className:"hint"},t("Your entry for this set will be marked modified.","此组的输入将标为已调整。")),
-    !overview && button(better ? t("Gym floor","训练场") : t("Workout overview", "训练概览"), () => open(null)),
+    !overview && button(better ? t("Gym","健身房") : t("Workout overview", "训练概览"), () => open(null)),
     station && cursor.manual && button(t("Back to chest press station", "返回推胸训练区"),
       () => open(openExercise(session, exercise))),
     showRun && renderRun(session, actions),

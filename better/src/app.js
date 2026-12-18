@@ -1,5 +1,8 @@
+import { setEvidence } from "./set-entry.js";
 import { h } from "./dom.js";
-import { pendingSets, PendingSetError, requireReview, reviewKey } from "./pending-sets.js";
+import { stationDialog } from "./station-editors.js";
+import { interruptClock } from "./live-effort.js";
+import { activeClock, pendingSets, PendingSetError, requireReview, reviewKey } from "./pending-sets.js";
 import { pendingReview, resolveEntry } from "./pending-review.js";
 import { observeInputs, pendingInput, showPending } from "./save-recovery.js";
 import { openDatabase, readState, StaleStateError, writeDraft, writeState, readForRecovery } from "./db.js";
@@ -18,11 +21,11 @@ import { canUndoSwap, effectiveExercise, lastVariationSession } from "./exercise
 import { gymScene } from "./gym-scene.js";
 import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
-import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js";
+import { equipmentSceneSetup } from "./equipment-selection.js";
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
 import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack } from "./chest-press.js";
 import {
-  completeMeasuredResult, painText, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
+  painText, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
 } from "./format.js";
 import { renderProgress } from "./progress.js";
 import {
@@ -298,7 +301,7 @@ function changeDraft(change, options) {
   if (!id) return;
   return save(state => {
     if (state.draft?.id !== id || state.draft.transferId !== transferId) throw new PendingSetError();
-    change(state.draft);
+    change(state.draft,saved.state.settings);
     if (state.draft.ui?.swapUndo && !canUndoSwap(state.draft)) delete state.draft.ui.swapUndo;
   }, {...options,draftOnly:true});
 }
@@ -322,8 +325,43 @@ function sessionName(session) {
   return session.snapshot.workout?.name ?? term(session.day);
 }
 
+function switchWorkout(change,options={},destination) {
+  const session=saved.state.draft;
+  const running=activeClock(session);
+  if (!running || destination && destination===session.transferId) return save(change,options);
+  const review=reviewKey(saved.state);
+  const opener=document.activeElement ?? main;
+  const back=button(t("Return to timer","返回计时"),()=>{
+    dialog.close();
+    changeDraft(draft=>{
+      requireActive(draft);
+      draft.cursor={view:"exercise",exerciseId:running.exerciseId,setIndex:running.setIndex};
+    },{after:()=>go("workout")});
+  },"primary");
+  function requireActive(draft) {
+    const current=activeClock(draft);
+    if (!current || current.setId!==running.setId || current.raw.startedAt!==running.raw.startedAt) throw new PendingSetError();
+  }
+  const interrupt=button(t("Stop early and continue","提前结束并继续"),()=>{
+    const time=Date.now();
+    interrupt.disabled=true;
+    dialog.close();
+    save(next=>{
+      requireReview(next,review);
+      requireActive(next.draft);
+      if (!interruptClock(next.draft,time,next.settings)) throw new PendingSetError();
+      change(next);
+    },{...options,reconfirm:true});
+  });
+  const dialog=stationDialog(opener,t("A timer is running","计时进行中"),
+    h("div",{className:"stack","data-switch-clock":""},h("strong",{},sessionName(session)+" · #"+session.number),
+      h("p",{},t("Stop the effort now to pause this workout. You can confirm the result when you return.",
+        "现在提前结束本次动作，暂停这次训练。返回后可以确认结果。")),back,interrupt));
+  back.focus();
+}
+
 function pauseWorkout(id) {
-  return save(next => {
+  return switchWorkout(next => {
     if (next.draft?.id === id) pauseSession(next);
   }, {after:() => go("home")});
 }
@@ -370,8 +408,9 @@ function home(state) {
     const activeId = state.draft?.id;
     primeTimerAudio();
     requestDeviceStorage();
-    save(next => {
-      if (next.draft?.id === activeId) update(next);
+    switchWorkout(next => {
+      if (next.draft?.id !== activeId) throw new PendingSetError();
+      update(next);
     }, { after: () => { feedback(); go("workout"); } });
   };
   const begin = id => openDraft(next => {
@@ -439,23 +478,7 @@ function numericText(input) {
 }
 
 function incompleteSet(exercise, result) {
-  if (!result || !result.status || result.status === "missing") return true;
-  if (result.status === "skipped") return false;
-  if (isMeasuredBlock(exercise)) return !completeMeasuredResult(exercise, result);
-  if (exercise.kind === "hold") return result.holdS == null;
-  if (exercise.kind === "sided") {
-    return ["left", "right"].some(side => {
-      const measurement = result.sides?.[side];
-      return measurement?.status !== "skipped" && (measurement?.reps == null || exercise.target && measurement.load?.value == null);
-    });
-  }
-  if (result.reps == null) return true;
-  if (exercise.kind === "assisted") return result.assistanceKg == null && result.exercise === exercise.name;
-  if (exercise.kind === "jumps") return result.heightCm == null;
-  if (isDualCableSetup(exercise.catalogId ?? exercise.variableId ?? exercise.id,result.equipmentSelection)) {
-    return result.equipmentSelection.value == null || result.equipmentSelection.secondStack?.value == null;
-  }
-  return exercise.target && result.load?.value == null;
+  return ["missing","partial","interrupted"].includes(setEvidence(exercise,result));
 }
 
 function reviewMissing(session) {
@@ -472,7 +495,7 @@ function reviewMissing(session) {
   if (missingRun) missing.push(t(`${missingRun} planned run segment${missingRun === 1 ? "" : "s"} not recorded.`,
     `还有 ${missingRun} 个跑步环节未记录。`));
   for (const [index, exercise] of snapshot.exercises.entries()) {
-    const logged = actual.exercises[index];
+    const logged = actual.exercises.find(item=>item.exerciseId===exercise.id);
     const sets = exercise.sets.filter(plan =>
       incompleteSet(effectiveExercise(session,exercise,plan.id), logged?.sets.find(result => result.plannedSetId === plan.id)));
     if (sets.length) {
@@ -756,6 +779,11 @@ function settings(state) {
       field(t("Default weight unit", "默认重量单位"), selectSetting(state.settings.loadUnit ?? "kg",
         [["kg", t("Kilograms (kg)", "公斤（kg）")], ["lb", t("Pounds (lb)", "磅（lb）")]],
         value => save(next => { next.settings.loadUnit = value; }, { refresh: false }))),
+      isBetterEdition() && field(t("Automatic rest","自动休息计时"),selectSetting(state.settings.autoRest===false?"off":"on",
+        [["on",t("On","开启")],["off",t("Off","关闭")]],value=>save(next=>{
+          next.settings.autoRest=value==="on";
+          if (value==="off" && next.draft?.timer?.kind==="rest") delete next.draft.timer;
+        },{refresh:false}))),
       field(t("Chest press for future workouts", "下次训练使用的推胸机"), defaultStack)),
     h("section", { className: "card" }, h("h2", {}, t("Fitness tests", "体能测试")),
       field(t("Optional score standard", "参考评分标准（可选）"), standard),
@@ -1114,11 +1142,12 @@ function show() {
       openWorkout(id) {
         primeTimerAudio();
         requestDeviceStorage();
-        save(next => openScheduledWorkout(next,id),{refresh:false,after:() => go("workout")});
+        switchWorkout(next => openScheduledWorkout(next,id),{refresh:false,after:() => go("workout")},
+          state.calendarSlots?.find(item=>item.id===id)?.sessionTransferId);
       }
     }),
     overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
-      cancel:cancelWorkoutControls(state.draft)}),
+      pause:()=>pauseWorkout(state.draft.id),cancel:cancelWorkoutControls(state.draft)}),
     coach: () => renderCoachHandoff(state,{save,back:() => go(openSessionId ? "detail" : "home"),
       isCurrent: async () => state === saved.state && !unsettled() && (await readState(db))?.version === saved.version && !unsettled() && state === saved.state,
       session:state.sessions.find(item => item.id === openSessionId)}),
@@ -1151,6 +1180,7 @@ function show() {
       };
       return h("div", {}, renderLogger(state.draft, {
         gymInventory:isBetterEdition() ? activeGymInventory(state) : null,
+        entrySettings:state.settings,
         update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg",
         pause:() => pauseWorkout(state.draft.id), phoneOverview:() => go("overview"),
         lookupHistory(catalogId) {
@@ -1165,7 +1195,7 @@ function show() {
           return save(next => {
             if (next.draft?.id !== draftId || !chooseChestStack(next, exerciseId, profileId)) throw new PendingSetError();
           }, {refresh: false, after() {
-            if (saved.state.draft?.id === draftId) onSaved(saved.state.draft);
+            if (saved.state.draft?.id === draftId) onSaved(saved.state.draft,saved.state.settings);
           }});
         },
         compact: watchMode, copyExercise,
@@ -1206,7 +1236,7 @@ function show() {
   }
   if (page.querySelector(".chest-station")) lastWorkoutStation = "chest-press";
   const surface = view === "replay" ? "replay" : view === "lobby" ? "lobby" : view !== "workout" || watchMode ? "phone" :
-    page.querySelector(".chest-station") ? "station" : page.querySelector("[data-gym-floor]") ? "floor" : "log";
+    page.querySelector('[data-set-entry="list"]') ? "phone" : page.querySelector(".chest-station") ? "station" : page.querySelector("[data-gym-floor]") ? "floor" : "log";
   arrangeGym(surface);
   main.replaceChildren(page);
   if (surface === "log" && page.querySelector("[data-equipment-control][open]")) world.firstElementChild?.updateScene({equipmentFocus:true});
@@ -1325,6 +1355,27 @@ try {
       if (!(error instanceof StaleStateError)) throw error;
       saved = await readState(db);
     }
+  }
+  if (isBetterEdition()) {
+    // A held key or same-position second tap during a Finish redraw must
+    // never select Use timer, Save or Discard on the next panel.
+    const finish='[data-live-action="finish"],[data-live-action="interrupt"],[data-action="finish-set"],[data-action="interrupt"]';
+    const panel='[data-live-station],[data-station="chest-press"]';
+    let ended=null;
+    main.addEventListener("keydown",event=>{
+      if (event.repeat && ["Enter"," "].includes(event.key) && event.target.closest("button")?.closest(panel)) {
+        event.preventDefault();event.stopImmediatePropagation();
+      }
+    },true);
+    main.addEventListener("click",event=>{
+      const button=event.target.closest("button");
+      if (!button?.closest(panel)) return;
+      const at=performance.now();
+      if (ended && at-ended.at<380 && event.detail>0 && Math.hypot(event.clientX-ended.x,event.clientY-ended.y)<26) {
+        event.preventDefault();event.stopImmediatePropagation();return;
+      }
+      if (button.matches(finish)) ended={at,x:event.clientX,y:event.clientY};
+    },true);
   }
   const mobilePhone = isBetterEdition() && !watchMode &&
     matchMedia("(max-width:740px), (pointer:coarse) and (max-height:600px)").matches;

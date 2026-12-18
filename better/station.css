@@ -355,9 +355,11 @@ html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #w
   position:fixed; inset:auto 0 0; padding:0 .5rem max(.5rem,env(safe-area-inset-bottom));
   max-height:56dvh; overflow:auto; overscroll-behavior:contain;
 }
-html[data-version="better"] body[data-surface="log"]:has([data-live-action="start"]) #world-app {
-  bottom:max(68px,calc(3.2rem + env(safe-area-inset-bottom))); max-height:41dvh;
+html[data-version="better"] body[data-surface="log"]:has(.timed-actions) #world-app { max-height:70dvh; }
+html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app main:has([data-live-station]) {
+  padding:.55rem; background:#141a19ee; border-radius:.9rem;
 }
+html[data-version="better"] [data-live-station] .live-target .target-number {display:inline; margin-inline-start:.5rem; font-size:1.3rem;}
 html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app main {
   width:min(30rem,100%); margin:0 auto; padding:0; background:none;
 }
@@ -380,10 +382,53 @@ html[data-version="better"] [data-surface="log"] [data-live-station] :is(button,
 html[data-version="better"] [data-surface="log"] [data-live-station] > :is(details,fieldset,.field-grid,.field) {
   background:#17201ded; color:#fff7eb; padding:0 .55rem; border-radius:.6rem;
 }
-html[data-version="better"] [data-surface="log"] [data-live-action="preview"] {
-  position:fixed; left:50%; top:34dvh; transform:translateX(-50%); min-width:8rem;
+html[data-version="better"] [data-surface="log"] [data-live-action="preview"] { min-height:48px; }
+@media (max-height:510px) {
+  html[data-version="better"] body[data-surface="log"]:has([data-live-station]) #world-app { max-height:calc(100dvh - 5.2rem); }
 }
-html[data-version="better"] [data-surface="log"] [data-live-action="start"] {
-  position:fixed; left:50%; bottom:max(.5rem,env(safe-area-inset-bottom)); transform:translateX(-50%);
-  width:min(30rem,calc(100% - 1rem)); min-height:52px; z-index:4;
+
+html[data-version="better"] .chest-station .set-workspace {
+  --ink:#faf6ea; --paper:#171d1b; --card:#262b28; --line:#656963; --brand:#ffbd62; --on-brand:#271b0e;
+  --complete:#b8e4ac; --muted:#d0d2cb; --warning:#ffce90;
+  background:var(--float-bg); border-radius:.8rem; padding:.4rem; gap:.3rem; margin-block-start:.3rem;
+}
+html[data-version="better"] .chest-station .set-workspace :is(button,select,input) { background:#272e2a; color:#faf6ea; }
+html[data-version="better"] .chest-station:has(.set-workspace) .station-deck { max-height:54dvh; }
+html[data-version="better"] .chest-station:has(.set-workspace) .station-console { order:-1; }
+html[data-version="better"] .chest-station .entry-card { padding:.3rem; gap:.35rem; }
+html[data-version="better"] .chest-station .entry-receipt { padding:0; }
+@media(max-height:500px) {
+  html[data-version="better"] .chest-station:has(.set-workspace) .station-deck { max-height:50dvh; }
+}
+
+/* Reserve an independent row for the two controls. The scrollable set card
+   must never intercept the machine hit targets, even with large text. */
+html[data-version="better"] .chest-station:has(.set-workspace) .station-markers {
+  inset:auto 8px calc(54dvh + max(.85rem,env(safe-area-inset-bottom)) + 4px);
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
+  max-width:32rem; margin-inline:auto; align-items:stretch;
+}
+html[data-version="better"] .chest-station:has(.set-workspace) .station-marker {
+  position:static; width:100%; min-width:48px; min-height:48px; overflow-wrap:anywhere; padding:.25em .32em; font-size:.86rem;
+}
+html[data-version="better"] .chest-station:has(.set-workspace) .marker-machine {order:-1;}
+@container chest-station (max-width:18rem) {
+  html[data-version="better"] .chest-station:has(.set-workspace) .station-markers {bottom:calc(40dvh + 14px);}
+  html[data-version="better"] .chest-station:has(.set-workspace) .station-deck {max-height:40dvh;}
+}
+@media (orientation:landscape) and (max-height:510px) {
+  html[data-version="better"] .chest-station:has(.set-workspace) .station-markers {
+    inset:auto auto max(8px,env(safe-area-inset-bottom)) 8px; max-width:43%; width:43%; grid-template-columns:1fr;
+  }
+  html[data-version="better"] .chest-station:has(.set-workspace) .station-deck {
+    transform:none; inset:auto 8px max(8px,env(safe-area-inset-bottom)) auto; width:51%; max-height:61dvh;
+  }
+}
+
+html[data-version="better"] [data-surface="log"] .timed-actions {
+  display:flex; flex-wrap:wrap; gap:.5rem; padding:.45rem; border-radius:.8rem; background:#16201eee;
+}
+html[data-version="better"] [data-surface="log"] .timed-actions button { min-height:52px; flex:1 1 7rem; }
+html[data-version="better"] [data-surface="log"] .timed-actions [data-live-action="start"] {
+  position:static; width:auto; transform:none;
 }

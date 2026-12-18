@@ -70,8 +70,12 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const sets = exercise.sets;
   const index = unfinished?.exerciseId === exercise.id ? unfinished.setIndex : Math.min(session.cursor.setIndex ?? 0, sets.length - 1);
   const set = sets[index];
-  const state = chestSetState(session, exercise, set, actions.preferredLoadUnit);
   const results = session.actual.exercises.find(item => item.exerciseId === exercise.id).sets;
+  const raw=session.ui?.setEntries?.[set.id];
+  const priorResult=results.find(item=>item.ordinal===set.ordinal-1 && item.exercise===exercise.name && item.load?.basis===exercise.target?.basis);
+  const state = actions.quick ? {phase:"ready",unit:raw?.unit ?? (exercise.target?.value!=null ? exercise.target.unit : priorResult?.load?.unit ?? actions.preferredLoadUnit),
+    weight:raw?.fields.load ?? "",reps:raw?.fields.reps ?? "",pinRow:raw?.chestPin?.row,addOn:raw?.chestPin?.addOn} :
+    chestSetState(session, exercise, set, actions.preferredLoadUnit);
   const result = results.find(item => item.plannedSetId === set.id);
   const nextIndex = sets.findIndex(slot => !results.some(actual => actual.plannedSetId === slot.id));
   const finished = state.phase === "saved";
@@ -106,7 +110,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const plateLabel = () => chestWeightValue(weight) == null ? "—" : weight + " " + term(unit);
 
   const hud = h("header", {className: "station-heading"},
-    command("overview", [h("span", {"aria-hidden":"true"}, "‹"), t("Gym floor", "健身房")], actions.overview, "station-back"),
+    command("overview", [h("span", {"aria-hidden":"true"}, "‹"), docked ? t("Gym", "健身房") : t("Gym floor", "健身房")], actions.overview, "station-back"),
     h("h1", {}, t("Chest press", "器械推胸")),
     h("div", {className: "station-set-count"}, setLabel(index, sets.length),
       h("span", {className: "station-progress", "aria-hidden":"true"}, sets.map(slot => {
@@ -119,7 +123,17 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   const console = h("div", {className: "station-console"});
   const tools = h("div", {className:"station-tools"});
   const options = h("div", {className: "station-option-menu"}, docked ? [] : stationReferenceControls("chest-press", actions));
-  if (active || confirming) options.append(command("discard-set", t("Discard this attempt", "放弃本次尝试"), () => update(discardChestSet)));
+  if (active || confirming) {
+    const discard=command("discard-set",t("Discard this attempt","放弃本次尝试"),()=>{
+      if (!docked) return update(discardChestSet);
+      const confirm=command("confirm-discard",t("Confirm discard","确认放弃"),()=>{
+        dialog.close();
+        actions.update(draft=>discardChestSet(draft,exercise,set),{reconfirm:true});
+      });
+      const dialog=stationDialog(discard,t("Discard this attempt?","放弃本次尝试？"),confirm);
+    });
+    options.append(discard);
+  }
   else if (!docked) options.append(command("edit-sets", t("Edit sets", "编辑各组"), actions.editSets));
   if (!docked && ready && actions.alternateEquipment) options.append(command("alternate-equipment",
     t("Choose another chest press", "选择其他推胸机"), actions.alternateEquipment));
@@ -136,7 +150,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     actions.pause && command("pause-workout", t("Pause workout", "暂停训练"), actions.pause),
     command("stop-workout", t("Stop workout", "停止训练"), actions.finish));
   const timer = session.timer;
-  const showRest = timer?.kind === "rest" && (timer.key === set.id || (ready && remainingSeconds(timer) > 0));
+  const showRest = !actions.quick && timer?.kind === "rest" && (timer.key === set.id || (ready && remainingSeconds(timer) > 0));
   const nextCue = showRest && phase === "rest" && nextIndex >= 0
     ? h("span", {className:"station-up-next", hidden:true}, t(`Next · Chest press · Set ${nextIndex + 1}`, `下一组 · 推胸 · 第 ${nextIndex + 1} 组`)) : null;
   if (nextCue) markers.append(nextCue);
@@ -177,6 +191,9 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   };
 
   if (ready || confirming) {
+    const editor=actions.quick?.((value,chosenUnit)=>{
+      weight=value;unit=chosenUnit;pinRow=null;addOn=false;refreshWeight();
+    });
     const anotherSet = ready && unfinished && unfinished.exerciseId !== exercise.id;
     const start = () => {
       if (anotherSet || view !== "station") return;
@@ -199,7 +216,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       action.disabled = ((!ready || !docked) && chestWeightValue(weight) === null) || (confirming && chestRepValue(reps) === null);
     }
     const selectedWeight = h("span", {}, plateLabel());
-    const measured = docked ? command("target-weight",[h("small",{},t("Target weight","目标重量")), selectedWeight],
+    const measured = docked ? command("target-weight",[h("small",{},actions.quick?t("Working load","本组重量"):t("Target weight","目标重量")), selectedWeight],
       () => showStack(true),"station-target") : metric(t("Selected weight", "选定重量"), selectedWeight);
     const targetMetric = docked && target && actions.setTargetReps ? repTargetButton(exercise,set,actions) : metric(t("Target", "目标"), targetText);
     const overview = h("div", {className: "station-workset"}, targetMetric, measured);
@@ -224,12 +241,13 @@ export function renderChestStation(session, exercise, unfinished, actions) {
         station.inert = true;
         setup.disabled = true;
         try {
-          await actions.selectChestStack(exercise.id, id, latest => {
+          await actions.selectChestStack(exercise.id, id, (latest,settings) => {
             if (!station.isConnected) return;
             session = latest;
+            editor?.setProfile?.(latest,settings);
             exercise = session.snapshot.exercises.find(item => item.id === exercise.id);
             profile = chestStackProfile(session, exercise);
-            const draft = chestSetState(session, exercise, set, unit);
+            const draft = actions.quick ? {weight:"",unit} : chestSetState(session, exercise, set, unit);
             weight = draft.weight;
             unit = draft.unit;
             pinRow = draft.pinRow ?? null;
@@ -296,7 +314,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
     }
 
     function showStack(visible) {
-      if (!ready) return;
+      if (!ready || actions.quick && result) return;
       if (docked) {
         if (visible && !zoom.open) {
           view = "stack";
@@ -336,7 +354,7 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       fine.hidden = !profile.addOn;
       if (profile.addOn) addonLabel.textContent = t("Add-on weight", "附加配重") + " (+" + profile.addOn[unit] + " " + term(unit) + ")";
       open.textContent = profile.id === "manual" ? t("Enter weight", "输入重量") : t("Move pin", "调整插销");
-      setupLabel.hidden = !canChooseChestStack(session, exercise);
+      setupLabel.hidden = !canChooseChestStack(session, exercise) || !!editor?.hasEntry?.();
       fixedSetup.hidden = !setupLabel.hidden;
       fixedSetup.textContent = chestStackName(profile.id);
       description.textContent = chestStackDescription(profile.id);
@@ -358,6 +376,11 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       pinRow = null;
       addOn = false;
       const chosenUnit = unit;
+      if (editor) {
+        editor.chooseWeight?.(weight,chosenUnit);
+        refreshWeight();
+        return;
+      }
       actions.update(draft => {
         if (!setChestWeight(draft,exercise,set,raw,chosenUnit) || !docked || !ready) return;
         const value = chestWeightValue(raw);
@@ -374,6 +397,11 @@ export function renderChestStation(session, exercise, unfinished, actions) {
       addOn = Boolean(useAddOn && profile.addOn);
       weight = String(Number((row + (addOn ? profile.addOn[unit] : 0)).toFixed(4)));
       const chosenUnit = unit, withAddOn = addOn;
+      if (editor) {
+        editor.chooseWeight?.(weight,chosenUnit,index,withAddOn);
+        refreshWeight();
+        return;
+      }
       const chosenWeight = chestWeightValue(weight);
       actions.update(draft => {
         if (setChestPin(draft,exercise,set,index,withAddOn,chosenUnit) && docked && ready)
@@ -411,7 +439,12 @@ export function renderChestStation(session, exercise, unfinished, actions) {
         scene.addEventListener("gym-stack", () => showStack(true));
         scene.addEventListener("gym-addon", () => toggleAddOn(!addOn));
         scene.addEventListener("gym-plate", event => pin(weights[event.detail?.index]));
-        if (docked) console.append(overview, action);
+        if (editor) {
+          if (result) { open.hidden=true;measured.disabled=true;targetMetric.disabled=true; }
+          if (!result) console.append(overview);
+          console.append(editor.root);
+        }
+        else if (docked) console.append(overview, action);
         else console.append(overview, selector);
       }
     } else {
@@ -421,7 +454,8 @@ export function renderChestStation(session, exercise, unfinished, actions) {
         validate();
       }, true);
       console.append(h("div", {className: "station-confirm"},
-        h("h2", {}, t("Log this set", "记录本组")),
+        h("h2", {}, state.interrupted?t("Stopped early","提前结束"):t("Log this set", "记录本组")),
+        state.uncertain && h("p",{"data-uncertain":""},t("Elapsed time is uncertain. Enter measurements manually.","用时不确定。请手动输入测量结果。")),
         h("div", {className: "station-result-fields"}, field(t("Reps completed", "实际次数"), repInput),
           field(t("Weight used", "实际重量"), exact), field(t("Unit", "单位"), units)), action));
     }
@@ -429,9 +463,13 @@ export function renderChestStation(session, exercise, unfinished, actions) {
   } else if (active) {
     const finish = () => {
       const time = Date.now();
-      update((draft, ex, slot) => finishChestSet(draft, ex, slot, time));
+      update((draft, ex, slot) => finishChestSet(draft, ex, slot, time,actions.entrySettings));
     };
     const button = primary("finish-set", t("Finish set", "结束本组"), finish);
+    if (docked) options.append(command("interrupt",t("Stop early","提前结束"),()=>{
+      const now=Date.now();
+      update((draft,ex,slot)=>finishChestSet(draft,ex,slot,now,{autoRest:actions.entrySettings?.autoRest,interrupted:true}));
+    }));
     scene.addEventListener("gym-machine", () => { primeTimerAudio(); finish(); });
     console.append(h("div", {className:"station-workset"},
       metric(t("Target", "目标"), targetText), metric(t("Working weight", "训练重量"), plateLabel())), button);

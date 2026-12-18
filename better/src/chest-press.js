@@ -145,7 +145,7 @@ export function chestSetState(session, exercise, set, preferredUnit = "kg") {
 }
 
 function canWrite(session, exercise, set) {
-  return session.status === "draft" && isChestPress(exercise) && session.snapshot.exercises.some(plan =>
+  return session.status === "draft" && !session.ui?.setEntries?.[set.id] && isChestPress(exercise) && session.snapshot.exercises.some(plan =>
     plan.id === exercise.id && isChestPress(plan) && plan.sets.some(row => row.id === set.id && row.ordinal === set.ordinal));
 }
 
@@ -187,12 +187,13 @@ export function startChestSet(session, exercise, set, preferredUnit = "kg", now 
   return write(session, set, {...entry, phase: "active", startedAt: now});
 }
 
-export function finishChestSet(session, exercise, set, now = Date.now()) {
+export function finishChestSet(session, exercise, set, now = Date.now(), {autoRest=true,interrupted=false}={}) {
   const entry = chestSetState(session, exercise, set);
   if (!canWrite(session, exercise, set) || entry.phase !== "active" || !isTime(now)) return false;
   const finishedAt = Math.max(entry.startedAt, now);
-  startSetRest(session, exercise, set, finishedAt);
-  return write(session, set, {...entry, phase: "confirm", finishedAt});
+  const uncertain=now<entry.startedAt;
+  if (autoRest && !uncertain) startSetRest(session, exercise, set, finishedAt);
+  return write(session, set, {...entry, phase: "confirm", finishedAt,...(uncertain && {uncertain:true}),...(interrupted && {interrupted:true})});
 }
 
 function loadDiffers(load, target) {
@@ -215,12 +216,13 @@ export function saveChestSet(session, exercise, set) {
   const differs = plan => (plan.reps && (reps < plan.reps.min || reps > plan.reps.max)) || loadDiffers(load, plan.target);
   actualSets(session, exercise).push({
     plannedSetId: set.id, ordinal: set.ordinal, exercise: exercise.name, equipment: exercise.equipment,
-    status: differs(exercise) || differs(original) ? "modified" : "completed",
+    status: entry.interrupted || differs(exercise) || differs(original) ? "modified" : "completed",
     method: "entered", reps, load,
     ...(entry.pinRow !== undefined ? {chestPin: {profileId: chestStackProfile(session, exercise).id,
       row: entry.pinRow, addOn: entry.addOn}} : {}),
-    timing: {startAt: new Date(entry.startedAt).toISOString(), endAt: new Date(entry.finishedAt).toISOString(),
-      source: "device-timer"},
+    ...(entry.interrupted && {stoppedEarly:true}),
+    ...(!entry.uncertain && {timing: {startAt: new Date(entry.startedAt).toISOString(), endAt: new Date(entry.finishedAt).toISOString(),
+      source: "device-timer"}}),
   });
   delete session.ui.chestPress[set.id];
   return true;
@@ -250,6 +252,7 @@ export function validChestDrafts(session) {
       const value = pinValue(chestStackProfile(session, plans.get(id)), draft.pinRow, draft.addOn, draft.unit);
       if (value === null || value !== chestWeightValue(draft.weight)) return false;
     }
+    if (["uncertain","interrupted"].some(key=>draft[key]!==undefined && (draft[key]!==true || draft.phase!=="confirm"))) return false;
     if (draft.phase === "ready") return draft.startedAt === null && draft.finishedAt === null && draft.reps === "";
     if (++running > 1 || !isTime(draft.startedAt)) return false;
     if (draft.phase === "active") return chestWeightValue(draft.weight) !== null && draft.finishedAt === null && draft.reps === "";

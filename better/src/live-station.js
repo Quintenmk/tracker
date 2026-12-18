@@ -4,7 +4,7 @@ import { term } from "./terms.js";
 import { translatedInstruction } from "./exercise-zh.js";
 import { blockFields, countRange, effortName, exerciseName, targetText, setLine, testVenueChoices } from "./format.js";
 import { clockText, intervalCountdownSeconds, primeTimerAudio } from "./timer.js";
-import { changeLiveEffort, liveExerciseId, liveKind, liveKeys, liveNumber, liveSeconds, priorEquipmentChoice } from "./live-effort.js";
+import { changeLiveEffort, liveExerciseId, liveKind, liveKeys, liveNumber, measuredNumber, liveSeconds, priorEquipmentChoice } from "./live-effort.js";
 import { stationForExercise } from "./gym-layout.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { equipmentMeasurement, equipmentSceneSetup } from "./equipment-selection.js";
@@ -29,7 +29,13 @@ function elapsedClock(start, targetSeconds) {
   const remaining = h("span", {className:"muted"});
   const clock = h("div", {className:"stack"}, h("span", {className:"muted"}, t("Elapsed", "已用时间")), display, remaining);
   const paint = () => {
-    const elapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    const delta=Date.now()-start;
+    if (delta<0) {
+      display.textContent="—";
+      remaining.textContent=t("Clock changed. Enter the result manually.","时钟已更改。请手动输入结果。");
+      return;
+    }
+    const elapsed = Math.floor(delta/1000);
     display.textContent = clockText(elapsed);
     if (targetSeconds > 0) remaining.textContent = t("Planned countdown ", "计划倒计时 ") + clockText(Math.max(0, Math.ceil(targetSeconds) - elapsed));
   };
@@ -54,6 +60,7 @@ const triState = value => value == null ? "" : value ? "yes" : "no";
 const readBool = value => value === "" ? null : value === "yes";
 
 export function renderLiveStation(session, actions, plan, index, navigation) {
+  if (actions.quick) return actions.quick().root;
   const set = plan.sets[index];
   const kind = liveKind(plan);
   const pending = session.ui?.liveEffort;
@@ -98,7 +105,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
   const change = (event, options, refresh = true) => {
     const time = Date.now();
     return actions.update(draft => {
-      const applied = changeLiveEffort(draft,plan.id,set.id,event,{unit,...options},time);
+      const applied = changeLiveEffort(draft,plan.id,set.id,event,{unit,autoRest:actions.entrySettings?.autoRest,...options},time);
       if (!applied && event === "save") {
         throw new RangeError(t("Check the set measurements and rep details before saving.","请检查本组测量值和每次动作详情，再保存。"));
       }
@@ -108,7 +115,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
         if (selected?.value != null && !selected.supportsSecondStack)
           setSessionTarget(draft,plan.id,set.id,{target:{value:selected.value,unit:selected.unit,basis:selected.basis ?? plan.target.basis}});
       }
-    }, {refresh});
+    }, {refresh,reconfirm:event==="discard"});
   };
   const keys = liveKeys(plan);
   const measured = blockFields(plan);
@@ -141,7 +148,7 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
   function submit(event) {
     for (const [key,input] of controls) {
       const blank = !input.value.trim();
-      const valid = blank ? !input.required : liveNumber(input.value,key.toLowerCase().endsWith("reps"),key==="inclinePct") != null;
+      const valid = blank ? !input.required : measuredNumber(key,input.value) != null;
       input.setCustomValidity(valid ? "" : t("Enter a valid number.", "请输入有效数字。"));
       if (!input.reportValidity()) return;
     }
@@ -203,8 +210,12 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     const missingSettings = setupKeys.filter(key => (key === "assistanceKg" ? setup?.value : setup?.[key]) == null);
     if (missingSettings.length) panel.append(h("div",{className:"field-grid"},missingSettings.map(key => field(key))));
     if (phase === "ready") {
-      panel.append(button("start",floating ? t("Start exercise","开始动作") : kind === "treadmill" ? t("Start interval","开始间歇跑") :
-        kind === "hang" ? t("Start hold","开始悬垂") : t("Start set","开始本组"), () => submit("start"),true));
+      const start=button("start",floating ? t("Start timer","开始计时") : kind === "treadmill" ? t("Start interval","开始间歇跑") :
+        kind === "hang" ? t("Start hold","开始悬垂") : t("Start set","开始本组"), () => submit("start"),true);
+      if (floating && actions.manualResult) {
+        const manual=h("button",{type:"button","data-manual-entry":"",onClick:actions.manualResult},t("Enter result","输入结果"));
+        panel.append(h("div",{className:"timed-actions"},clockKey && start,manual));
+      } else panel.append(start);
     } else {
       if (kind === "sided") {
         for (const side of ["left","right"]) {
@@ -223,8 +234,12 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
           key === "distanceM" && plan.distanceM != null || key === "elapsedS" && plan.durationS != null));
         for (const key of keys.filter(key => key !== "load" && !setupKeys.includes(key))) panel.append(field(key,required(key)));
       }
-      if (clockKey) panel.append(button("use-time",t("Use timer · ","采用计时 · ") + liveSeconds(pending) + " " + term("s"), () => change("use-time")));
-      if (kind === "hang") panel.append(h("label", {className:"checkbox-field"}, h("input",{type:"checkbox", checked:pending.formBreak,
+      if (pending.uncertain) panel.append(h("p",{className:"warning","data-uncertain":""},
+        t("Elapsed time is uncertain. Enter your measured result manually.","用时不确定。请手动输入测量结果。")));
+      if (clockKey && !pending.uncertain) panel.append(button("use-time",t("Use timer · ","采用计时 · ") + liveSeconds(pending) + " " + term("s"), () => change("use-time")));
+      if (floating && kind==="hang") panel.append(selectField(t("Form broke","动作变形"),"formBreak",yesNo(),triState(pending.formBreak),value=>
+        change("field",{key:"formBreak",value:readBool(value)},false)));
+      else if (kind === "hang") panel.append(h("label", {className:"checkbox-field"}, h("input",{type:"checkbox", checked:pending.formBreak,
         onChange:e => change("field",{key:"formBreak",value:e.currentTarget.checked},false)}), t("Flag form break","标记姿势走样")));
       if (["jumps","negatives"].includes(kind)) panel.append(renderRepDetails());
       if (kind === "fitness-test") panel.append(selectField(t("Valid attempt?","这次测试有效吗？"),"valid",yesNo(),triState(pending.valid),
@@ -270,12 +285,20 @@ export function renderLiveStation(session, actions, plan, index, navigation) {
     panel.append(button("next", next < 0 ? t("Workout overview","训练概览") : kind === "treadmill" ? t("Next interval","下一组间歇跑") : t("Next set","下一组"),
       () => navigation.next(next),true));
   }
+  const discard=pending && button("discard",t("Discard unsaved effort","丢弃未保存的训练记录"),()=>{
+    if (!floating) return change("discard");
+    const confirm=button("confirm-discard",t("Discard this attempt","放弃本次尝试"),()=>{
+      dialog.close();change("discard");
+    });
+    const dialog=stationDialog(discard,t("Discard this attempt?","放弃本次尝试？"),
+      h("div",{className:"stack"},h("p",{},exerciseName(plan)+" · "+effortName(plan,set.ordinal)),confirm));
+  });
   const options = h("div", {className:"station-option-menu"},
     !floating && stationReferenceControls(context[1], actions),
     !floating && (phase === "ready" || phase === "saved") && !plan.plannedName && button("manual",t("Edit sets","编辑各组"),navigation.manual),
     !floating && session.snapshot.workout && actions.copyExercise && button("copy", t("Copy exercise for Claude", "复制这项训练给 Claude"),
       () => actions.copyExercise(plan.id)),
-    pending && button("discard",t("Discard unsaved effort","丢弃未保存的训练记录"),() => change("discard")));
+    discard);
   if (options.childElementCount) panel.append(options);
   const previous = stationPreviousSets(context[1], actions.previousExercise);
   if (floating && previous && actions.previousExercise) {

@@ -5,6 +5,8 @@ const STORE = "tracker";
 const KEY = "state";
 const ACTIVE = "active";
 const SPLIT = 2;
+// v3 retains the v2 layout. Older code cannot review the new per-set drafts.
+const REVIEW_ENTRIES = 3;
 
 export class StaleStateError extends Error {
   constructor() {
@@ -31,7 +33,7 @@ function putState(store,record) {
 
 function connect(recovery=false) {
   return new Promise((resolve,reject)=>{
-    const schema=isBetterEdition()?SPLIT:1;
+    const schema=isBetterEdition()?REVIEW_ENTRIES:1;
     const request=recovery ? indexedDB.open(databaseName()) : indexedDB.open(databaseName(),schema);
     let blocked=false;
     request.onupgradeneeded=event=>{
@@ -41,6 +43,7 @@ function connect(recovery=false) {
         request.result.createObjectStore(STORE);
         return;
       }
+      if (event.oldVersion>=SPLIT) return;
       // Version change and both records commit together. On quota, abort, or
       // an unreadable old state IndexedDB leaves the original database intact.
       const store=tx.objectStore(STORE);
@@ -54,7 +57,7 @@ function connect(recovery=false) {
     request.onsuccess=()=>{
       const db=request.result;
       if (blocked) { db.close(); return; }
-      if (recovery && ![1,SPLIT].includes(db.version)) {
+      if (recovery && ![1,SPLIT,REVIEW_ENTRIES].includes(db.version)) {
         db.close();
         reject(new Error("Open this backup with the newer Tracker version."));
         return;

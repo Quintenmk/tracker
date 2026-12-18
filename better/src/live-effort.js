@@ -1,5 +1,5 @@
-import { unfinishedChestSet } from "./chest-press.js";
-import { pendingSets } from "./pending-sets.js";
+import { unfinishedChestSet, finishChestSet } from "./chest-press.js";
+import { pendingSets, activeClock } from "./pending-sets.js";
 import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { blockFields, blockResultDiffers, completeMeasuredResult, isMeasuredBlock } from "./format.js";
 import { stationForExercise } from "./gym-layout.js";
@@ -14,7 +14,7 @@ export function liveKind(plan) {
   if (["calf-raise","seated-calf"].includes(liveExerciseId(plan))) return "calf";
   return plan.kind ?? "strength";
 }
-export const liveSeconds = effort => Math.round((effort.finishedAt - effort.startedAt) / 100) / 10;
+export const liveSeconds = effort => effort.uncertain ? null : Math.round((effort.finishedAt - effort.startedAt) / 100) / 10;
 const sides = ["left","right"];
 const massUnit = unit => unit === "kg" || unit === "lb";
 
@@ -77,8 +77,13 @@ export function validLiveEffort(session) {
   if (effort === undefined) return true;
   if (!effort || typeof effort !== "object") return false;
   const slot = findSlot(session, effort.exerciseId, effort.setId);
-  if (!slot || !massUnit(effort.unit) || !effort.fields || typeof effort.fields !== "object" || Array.isArray(effort.fields)) return false;
-  const {plan} = slot;
+  return !!slot && validMeasurements(slot.plan,effort) &&
+    (effort.phase==="ready" || !unfinishedChestSet(session));
+}
+
+export function validMeasurements(plan,effort) {
+  if (effort.uncertain!==undefined && (effort.phase!=="confirm" || effort.uncertain!==true)) return false;
+  if (!massUnit(effort.unit) || !effort.fields || typeof effort.fields !== "object" || Array.isArray(effort.fields)) return false;
   if (effort.loadBasis != null && (!liveKeys(plan).includes("load") || typeof effort.loadBasis !== "string")) return false;
   if (effort.sideUnits !== undefined && (plan.kind !== "sided" || !effort.sideUnits || typeof effort.sideUnits !== "object" || Array.isArray(effort.sideUnits) ||
     !Object.entries(effort.sideUnits).every(([key,unit]) => sides.includes(key) && massUnit(unit)))) return false;
@@ -95,7 +100,7 @@ export function validLiveEffort(session) {
   const allowed = liveKeys(plan);
   if (!Object.entries(effort.fields).every(([key, raw]) => (allowed.includes(key) || key === "reason") && typeof raw === "string")) return false;
   if (effort.phase === "ready") return effort.startedAt == null && effort.finishedAt == null && effort.interrupted == null;
-  if (!validTime(effort.startedAt) || unfinishedChestSet(session)) return false;
+  if (!validTime(effort.startedAt)) return false;
   if (effort.phase === "active") return effort.finishedAt == null && effort.interrupted == null;
   return effort.phase === "confirm" && validTime(effort.finishedAt) && effort.finishedAt >= effort.startedAt && isBool(effort.interrupted);
 }
@@ -105,6 +110,18 @@ export function liveNumber(raw, integer = false, signed = false) {
   if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) || !signed && text.startsWith("-")) return null;
   const n = Number(text);
   return Number.isFinite(n) && (!integer || Number.isSafeInteger(n)) ? n : null;
+}
+
+export function measuredNumber(key,raw) {
+  if (["elapsedS","holdS","loweringS"].includes(key)) {
+    const text=String(raw ?? "").normalize("NFKC").trim().replace(",",".");
+    const parts=/^(\d+):([0-5]\d(?:\.\d+)?)$/.exec(text);
+    if (parts) {
+      const seconds=Number(parts[1])*60+Number(parts[2]);
+      return seconds<=Number.MAX_SAFE_INTEGER ? seconds : null;
+    }
+  }
+  return liveNumber(raw,key.toLowerCase().endsWith("reps"),key==="inclinePct");
 }
 
 function selectedNumbers(plan, setup) {
@@ -176,7 +193,7 @@ export function validRecordedEquipment(plan, record) {
     : record[key] === value);
 }
 
-function setEquipment(plan, effort, selection) {
+export function setEquipment(plan, effort, selection) {
   const context = selectionContext(plan,effort);
   if (selection != null && !validEquipmentSelection(...context,selection)) return false;
   const old = effort.equipmentSelection && equipmentMeasurement(...context,effort.equipmentSelection);
@@ -213,12 +230,12 @@ function withdrawConflictingSetting(plan, effort, key, value) {
   else effort.equipmentSelection = {profileId:sel.profileId,unit:sel.unit};
 }
 
-function updateField(plan, effort, key, value) {
+export function updateField(plan, effort, key, value) {
   if (key === "unit" && massUnit(value)) {withdrawConflictingSetting(plan,effort,key,value); effort.unit=value;}
   else if (key === "loadBasis" && liveKeys(plan).includes("load") && typeof value === "string") {
     withdrawConflictingSetting(plan,effort,key,value); effort.loadBasis=value || null;
   } else if (sides.includes(key) && plan.kind === "sided" && massUnit(value)) (effort.sideUnits ??= {})[key] = value;
-  else if (key === "formBreak" && plan.kind === "hold" && isBool(value)) effort.formBreak = value;
+  else if (key === "formBreak" && plan.kind === "hold" && (value==null || isBool(value))) effort.formBreak = value;
   else if (key === "valid" && plan.kind === "fitness-test" && (value == null || isBool(value))) effort.valid = value;
   else if (key === "venue" && plan.kind === "fitness-test" && typeof value === "string") {
     const before = selectionContext(plan,effort)[0];
@@ -231,9 +248,9 @@ function updateField(plan, effort, key, value) {
   return true;
 }
 
-function repDetails(plan, effort, options) {
+export function repDetails(plan, effort, options) {
   const {index, key, value} = options;
-  if (effort.phase !== "confirm" || !Number.isSafeInteger(index) || index < 0 || index >= 1000) return false;
+  if (!["ready","confirm"].includes(effort.phase) || !Number.isSafeInteger(index) || index < 0 || index >= 1000) return false;
   if (plan.kind === "negatives") {
     if (key !== "lowering" && key !== "clean" || key === "clean" && value != null && !isBool(value)) return false;
     const reps = effort.negatives ??= [];
@@ -246,11 +263,12 @@ function repDetails(plan, effort, options) {
   return true;
 }
 
-function confirmedResult(plan, set, effort) {
+export function measuredResult(plan, set, effort, {partial=false}={}) {
   const fields = effort.fields;
   const result = {ordinal:set.ordinal, plannedSetId:set.id, exercise:plan.name, equipment:plan.equipment,
-    method:"entered", status:"completed", timing:{source:"device-timer",
-      startAt:new Date(effort.startedAt).toISOString(), endAt:new Date(effort.finishedAt).toISOString()}};
+    method:"entered", status:"completed"};
+  if (effort.phase==="confirm" && !effort.uncertain) result.timing={source:"device-timer",
+    startAt:new Date(effort.startedAt).toISOString(), endAt:new Date(effort.finishedAt).toISOString()};
   if (plan.plannedName) result.actualCatalogId = plan.catalogId;
   const setup = effort.equipmentSelection && equipmentMeasurement(...selectionContext(plan,effort),effort.equipmentSelection);
   if (setup) {
@@ -262,7 +280,7 @@ function confirmedResult(plan, set, effort) {
   for (const key of liveKeys(plan)) {
     if (key === "load" && result.equipmentStackCount === 2 && selectedNumbers(plan,setup).load == null) continue;
     if (!fields[key]?.trim()) continue;
-    const value = liveNumber(fields[key],key.toLowerCase().endsWith("reps"),key === "inclinePct");
+    const value = measuredNumber(key,fields[key]);
     if (value == null) return null;
     if (plan.kind === "sided") {
       const side = key.startsWith("left") ? "left" : "right";
@@ -272,24 +290,24 @@ function confirmedResult(plan, set, effort) {
     } else if (key === "load") result.load = {value,unit:effort.unit,basis};
     else result[key] = value;
   }
-  if (!effort.interrupted) {
+  if (!effort.interrupted && !partial) {
     if (isMeasuredBlock(plan) && !completeMeasuredResult(plan,result)) return null;
     if (plan.kind === "sided" && !sides.some(side => result.sides?.[side]?.reps != null)) return null;
     if (plan.kind === "hold" && result.holdS == null) return null;
     if (!isMeasuredBlock(plan) && !["hold","sided"].includes(plan.kind) && result.reps == null) return null;
   }
   if (result.qualifyingReps != null && result.reps != null && result.qualifyingReps > result.reps) return null;
-  if (effort.negatives?.some(rep => rep.lowering.trim() && liveNumber(rep.lowering) == null)) return null;
+  if (effort.negatives?.some(rep => rep.lowering.trim() && measuredNumber("loweringS",rep.lowering) == null)) return null;
   if (effort.negatives?.length) {
     if (result.reps != null && effort.negatives.slice(result.reps).some(rep => rep.lowering.trim() || rep.clean != null)) return null;
     result.negatives = effort.negatives.slice(0,result.reps ?? effort.negatives.length)
-      .map(rep => ({loweringS:liveNumber(rep.lowering),formClean:rep.clean ?? null}));
+      .map(rep => ({loweringS:measuredNumber("loweringS",rep.lowering),formClean:rep.clean ?? null}));
   }
   if (effort.landingFlags?.length) {
     if (result.reps != null && effort.landingFlags.some(flag => flag.jump > result.reps)) return null;
     result.landingFlags = structuredClone(effort.landingFlags);
   }
-  if (plan.kind === "hold") result.formBreakFlag = effort.formBreak ?? false;
+  if (plan.kind === "hold" && effort.formBreak != null) result.formBreakFlag = effort.formBreak;
   if (effort.valid != null) result.valid = effort.valid;
   if (effort.venue?.trim()) result.venue = effort.venue.trim();
   if (effort.interrupted) result.stoppedEarly = true;
@@ -311,7 +329,7 @@ export function priorEquipmentChoice(plan,entry,effort) {
 export function changeLiveEffort(session, exerciseId, setId, action, options = {}, now = Date.now()) {
   const slot = findSlot(session, exerciseId, setId);
   if (!slot || !validTime(now)) return false;
-  if (action !== "discard" && (unfinishedChestSet(session) ||
+  if (action !== "discard" && (session.ui?.setEntries?.[setId] || unfinishedChestSet(session) ||
       pendingSets(session).some(item => item.source === "chest" && item.setId === setId))) return false;
   const {plan,set,entry} = slot;
   const saved = session.ui?.liveEffort;
@@ -337,17 +355,18 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
     draft.phase = "confirm";
     draft.finishedAt = Math.max(draft.startedAt,now);
     draft.interrupted = action === "interrupt";
-    startSetRest(session,plan,set,draft.finishedAt);
+    if (now<draft.startedAt) draft.uncertain=true;
+    else if (options.autoRest!==false) startSetRest(session,plan,set,draft.finishedAt);
   } else if (action === "use-time" && draft.phase === "confirm") {
     const key = plan.kind === "hold" ? "holdS" : liveKeys(plan).includes("elapsedS") ? "elapsedS" : null;
-    if (!key) return false;
+    if (!key || draft.uncertain) return false;
     draft.fields[key] = String(liveSeconds(draft));
   } else if (action === "discard" && saved) {
     if (draft.phase === "confirm") clearSetRest(session,set);
     delete session.ui.liveEffort;
     return true;
   } else if (action === "save" && draft.phase === "confirm") {
-    const result = confirmedResult(plan,set,draft);
+    const result = measuredResult(plan,set,draft);
     if (!result) return false;
     if (session.setTargets?.[setId] && liveResultDiffers(session.snapshot.exercises.find(item => item.id === exerciseId),result))
       result.status = "modified";
@@ -360,4 +379,17 @@ export function changeLiveEffort(session, exerciseId, setId, action, options = {
   } else return false;
   (session.ui ??= {}).liveEffort = draft;
   return true;
+}
+
+// Interrupt at the original tap, within the same transaction as the switch.
+// The caller retains the confirmation draft until explicit Save or Discard.
+export function interruptClock(session,now=Date.now(),settings={}) {
+  const active=activeClock(session);
+  if (!active) return false;
+  const {exerciseId,setId,index,setIndex,source}=active;
+  const plan=session.snapshot.exercises[index];
+  const ok=source==="live" ? changeLiveEffort(session,exerciseId,setId,"interrupt",{autoRest:settings.autoRest},now)
+    : source==="chest" && finishChestSet(session,plan,plan.sets[setIndex],now,{autoRest:settings.autoRest,interrupted:true});
+  if (ok) session.cursor={view:"exercise",exerciseId,setIndex};
+  return ok;
 }

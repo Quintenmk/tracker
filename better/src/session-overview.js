@@ -1,3 +1,5 @@
+import { visitSet } from "./set-entry-ui.js";
+import { setEvidence } from "./set-entry.js";
 import { h } from "./dom.js";
 import { pendingSets, requireClear } from "./pending-sets.js";
 import { effectiveExercise, setSessionTarget } from "./exercise-swaps.js";
@@ -54,7 +56,7 @@ function targetForm(original, slot, plan, update) {
   h("button",{type:"submit"},t("Save set targets","保存本组目标")));
 }
 
-export function sessionOverview(session, {update, resume, finish, cancel}) {
+export function sessionOverview(session, {update, resume, finish, pause, cancel}) {
   const pending = pendingSets(session);
   return h("section",{className:"stack session-overview"},
     h("h1",{},t("Workout overview","训练概览")), h("h2",{},session.snapshot.workout?.name ?? term(session.day)),
@@ -70,13 +72,17 @@ export function sessionOverview(session, {update, resume, finish, cancel}) {
         original.sets.map(slot => {
           const plan = effectiveExercise(session,original,slot.id);
           const result = entry?.sets.find(set => set.plannedSetId === slot.id);
-          return h("details",{className:"overview-slot","data-overview-id":"set:"+slot.id},h("summary",{},effortName(plan,slot.ordinal) + " · " + exerciseName(plan)),
+          const evidence=setEvidence(plan,result);
+          return h("details",{"data-evidence":evidence,className:"overview-slot","data-overview-id":"set:"+slot.id},h("summary",{},effortName(plan,slot.ordinal) + " · " + exerciseName(plan)),
             h("p",{},targetText({...plan,setCount:1})),
+            h("button",{type:"button","data-open-set":slot.id,onClick:()=>update(draft=>visitSet(draft,original.id,slot.id),{after:resume})},
+              t("Open set ","打开第 ")+slot.ordinal+t(""," 组")),
             pending.some(item => item.setId === slot.id)
               ? h("button",{type:"button",onClick:finish},t("Review set draft","核对本组草稿"))
               : canEditSessionTarget(session,original,slot) ? targetForm(original,slot,plan,update)
             : h("p",{},result ? setLine(slot.ordinal,result,original,entry,true) : t("Set in progress","本组进行中")));
         }));
     }),
-    h("button",{type:"button",onClick:finish},t("Finish workout","结束训练")), cancel);
+    h("button",{type:"button",onClick:finish},t("Finish workout","结束训练")),
+    pause && h("button",{type:"button",onClick:pause},t("Pause workout","暂停训练")),cancel);
 }

@@ -1,3 +1,4 @@
+import { validSetEntries } from "./set-entry.js";
 import { compareSessions } from "./chronology.js";
 import { linkedPainIssues, buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
 import { DEFAULT_PROGRAM_ID, exerciseCatalog, validateProgramDays } from "./programs.js";
@@ -148,7 +149,7 @@ function liftEntry(set) {
       "distanceM", "elapsedS", "speedKmh", "distanceCm"], ["reps", "qualifyingReps", "strictReps"])
     && optional(set.inclinePct, Number.isFinite)
     && (set.reps == null || set.qualifyingReps == null || set.qualifyingReps <= set.reps)
-    && flags(set, ["formBreakFlag", "userModified", "valid", "stoppedEarly"])
+    && flags(set, ["formBreakFlag", "userModified", "valid", "stoppedEarly", "partialConfirmed"])
     && optional(set.venue, string)
     && optional(set.timing, observationWindow) && optional(set.restWindow, observationWindow)
     && optional(set.landingFlags, entries => Array.isArray(entries) && entries.every(flag =>
@@ -375,6 +376,7 @@ function validateSession(session, sessions, status, programs, customRules, catal
   validateSnapshot(session.snapshot, program, rules, catalogue, workout);
   actualMeasurements(session.actual, session.snapshot);
   requireRecord(validChestDrafts(session), "chest press station draft");
+  requireRecord(validSetEntries(session), "set entry draft");
   requireRecord(validLiveEffort(session), "live station draft");
   requireRecord(validDraftVariations(session), "exercise variation choice");
   requireRecord(validSwapUndo(session), "previous exercise choice");
@@ -463,6 +465,7 @@ function validateState(state) {
   requireRecord(object(state) && object(state.settings) && object(state.settings.variants)
     && [1, 2, 3].includes(state.settings.pullUpPhase) && optional(state.settings.selectedScoreStandard, standard => standard === SCORE_STANDARD)
     && optional(state.settings.theme, theme => ["dark", "light"].includes(theme))
+    && optional(state.settings.autoRest,bool)
     && optional(state.settings.loadUnit, unit => ["kg", "lb"].includes(unit))
     && optional(state.settings.chestStackId, id => CHEST_STACK_IDS.includes(id))
     && optional(state.settings.language, language => ["en", "zh-CN"].includes(language))
@@ -569,14 +572,22 @@ export function encodeRecoveryCopy(state) {
   return JSON.stringify({format:"workout-tracker-recovery",version:1,state},null,2)+"\n";
 }
 
+function needsCurrentReader(state) {
+  return [state?.draft,...(Array.isArray(state?.pausedDrafts)?state.pausedDrafts:[])].some(item=>
+    item?.ui?.setEntries!=null || item?.ui?.liveEffort?.uncertain===true ||
+    Object.values(item?.ui?.chestPress ?? {}).some(set=>set?.uncertain===true || set?.interrupted===true));
+}
+
 export function encodeBackup(state) {
   validateState(state);
-  return JSON.stringify({format: FORMAT, version: BACKUP_VERSION, state}, null, 2) + "\n";
+  const version=needsCurrentReader(state) ? 2 : BACKUP_VERSION;
+  return JSON.stringify({format: FORMAT, version, state}, null, 2) + "\n";
 }
 
 export function decodeBackup(json) {
   const envelope = parseJSON(json);
-  requireRecord(object(envelope) && envelope.format === FORMAT && envelope.version === BACKUP_VERSION, "backup version");
+  requireRecord(object(envelope) && envelope.format === FORMAT &&
+    envelope.version === (needsCurrentReader(envelope.state) ? 2 : BACKUP_VERSION), "backup version");
   return validateState(envelope.state);
 }
 

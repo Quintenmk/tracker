@@ -370,7 +370,7 @@ function measuredTarget(plan, rest, language) {
     rest);
 }
 
-export function targetText(exercise, language = activeLanguage(), { includeRest = true } = {}) {
+export function targetText(exercise, language = activeLanguage(), { includeRest = true, singleSet = false } = {}) {
   const { kind, reps, restS, target, setCount } = exercise;
   const load = loadText(target, t("not set", "未设置", language), language);
   const restTime = includeRest && restS && durationRange(restS, language);
@@ -379,8 +379,9 @@ export function targetText(exercise, language = activeLanguage(), { includeRest 
   if (kind === "hold") return parts(t(`${setCount} × 1 hold at ${load}`, `${setCount} 组，每组保持 ${load}`, language), rest);
   const count = reps ? measure(countRange(reps), "reps", undefined, language) : t("max strict reps", "严格动作尽可能多次", language);
   const side = exercise.sideUnit ? t(` per ${exercise.sideUnit}`, exercise.sideUnit === "arm" ? "／每臂" : "／每腿", language) : "";
-  const sets = `${setCount} × ${count}${side}`;
-  const loading = target || exercise.variableId ? t(`${sets} at ${load}`, `${sets}，${load}`, language) : parts(sets, t("bodyweight", "自重", language));
+  const sets = singleSet ? `${count}${side}` : `${setCount} × ${count}${side}`;
+  const loading = singleSet && target && target.value==null ? parts(sets,t("Load unset","未设置重量",language)) :
+    target || exercise.variableId ? t(`${sets} at ${load}`, `${sets}，${load}`, language) : parts(sets, t("bodyweight", "自重", language));
   const loweringTarget = exercise.loweringS ?? exercise.timeRangeS;
   const time = loweringTarget == null ? null : typeof loweringTarget === "number"
     ? measure(loweringTarget, "s", undefined, language) : durationRange(loweringTarget, language);
