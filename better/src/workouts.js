@@ -1,3 +1,4 @@
+import {closeOrigins} from "./coach-fields.js";
 import { exerciseCatalog } from "./programs.js";
 
 const itemId = /^item-[a-zA-Z0-9-]+$/;
@@ -112,6 +113,7 @@ export function updateWorkout(state, id, {name, items}, expectedVersion) {
   const title = workoutName(name);
   const contents = validateWorkoutItems(items, exerciseCatalog(state), {generateIds: true});
   if (workout.name !== title || JSON.stringify(workout.items) !== JSON.stringify(contents)) {
+    closeOrigins(state,workout,contents);
     Object.assign(workout, {name: title, items: contents, version: workout.version + 1});
   }
   return workout;

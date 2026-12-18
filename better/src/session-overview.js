@@ -57,7 +57,7 @@ function targetForm(original, slot, plan, update) {
   h("button",{type:"submit"},t("Save set targets","保存本组目标")));
 }
 
-export function sessionOverview(session, {update, resume, finish, pause, cancel}) {
+export function sessionOverview(session, {update, resume, finish, pause, cancel, explain}) {
   const pending = pendingSets(session);
   return h("section",{className:"stack session-overview"},
     h("h1",{},t("Workout overview","训练概览")), h("h2",{},session.snapshot.workout?.name ?? term(session.day)),
@@ -71,6 +71,7 @@ export function sessionOverview(session, {update, resume, finish, pause, cancel}
       const current = effectiveExercise(session,original,next?.id);
       return h("details",{className:"card overview-exercise","data-overview-id":"exercise:"+original.id}, h("summary",{},h("small",{},(position+1)+". "),exerciseName(current)),
         h("p",{className:"muted"},t("Original plan","初始计划") + " · " + exerciseName(original) + " · " + targetText(original)),
+        explain?.(original),
         original.sets.map(slot => {
           const plan = effectiveExercise(session,original,slot.id);
           const result = entry?.sets.find(set => set.plannedSetId === slot.id);

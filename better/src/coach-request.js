@@ -1,4 +1,4 @@
-import {digest,requestRecord,saveRequest} from "./coach-binding.js";
+import {digest,requestRecord,saveRequest,referenceToken} from "./coach-binding.js";
 import { h } from "./dom.js";
 import { activeLanguage, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -43,6 +43,10 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
   const duration=h("input",{type:"number",min:1,max:1440,step:1,inputMode:"numeric",onInput:changed});
   const goal=h("input",{type:"text",maxLength:500,onInput:changed});
   const choices=h("input",{type:"checkbox",onChange:changed});
+  let token=null;
+  const structured=h("input",{type:"checkbox","data-field-reasons":"",onChange:changed});
+  const bilingual=h("input",{type:"checkbox","data-bilingual-reasons":"",onChange:changed});
+  const both=h("label",{className:"checkbox-field"},bilingual,t("Ask for reasons in both English and Chinese","同时请求中英文理由"));
   const useGym=h("input",{type:"checkbox",onChange:changed});
   const catalogue=h("select",{onChange:changed},
     ...(records.length ? [option("relevant",t("Exercises in included workouts","所选训练中的动作"))] : []),
@@ -76,7 +80,7 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
   }
   function options() {
     const result={gym:useGym.checked ? gym : null,minutes:duration.valueAsNumber,goal:goal.value,
-      alternatives:choices.checked,catalogueScope:catalogue.value,extras:[],customIds:[]};
+      token,bilingual:bilingual.checked,alternatives:choices.checked,catalogueScope:catalogue.value,extras:[],customIds:[]};
     for (const input of extras.querySelectorAll("input:checked")) {
       const key=input.dataset.option;
       if (Array.isArray(result[key])) result[key].push(input.value);
@@ -89,6 +93,9 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
   }
   function changed() {
     generation++;
+    token=structured.checked && selected ? referenceToken():null;
+    both.hidden=!token;
+    if(!token) bilingual.checked=false;
     prepared=binding=null;
     manual.replaceChildren();
     message.textContent="";
@@ -113,7 +120,10 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
         count(available.length,"exercise","exercises","项动作")+" · "+count(body.value.length,"character","characters","个字符")),
       h("ul",{},sessions.map(row=>h("li",{},h("strong",{},"#"+row.number+" · "+title(row)+" · v"+row.revision),
         h("div",{className:"muted"},row.trainingDate+" · "+sourceTime(row))))),
-      h("p",{className:"muted"},t("Only listed workouts are included. Other records, previous revisions, lifting rest and saved advice stay private.",
+      h("p",{className:"muted"},opts.extras.some(id=>id.startsWith("origin/"))?
+        t("Only the selected advice excerpts below will be shared. Decision notes and full replies stay private.",
+          "仅分享以下选中的建议摘录。决定备注和完整回复不分享。"):
+        t("Only listed workouts are included. Other records, previous revisions, lifting rest and saved advice stay private.",
         "仅包含列出的训练。其余记录、历史修订、力量训练休息时间和已保存的建议均不分享。")),
       h("p",{},included.length ? t("Additional details","附加信息")+" · "+included.join(" · ")
         : t("Notes, reasons, pain, bodyweight, biometrics, custom names and earlier decisions are excluded.",
@@ -143,7 +153,7 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
       const hash=await digest(reviewed.text);
       if (reviewed!==prepared || generation!==reviewed.generation || !preview.isConnected || body.value!==reviewed.text ||
           reviewed.text!==requestText()) throw new Error("changed");
-      const record=requestRecord(state,selected,activeLanguage(),context.value,options(),hash);
+      const record=requestRecord(state,selected,activeLanguage(),context.value,options(),hash,token ?? undefined);
       const committed=await commit(next=>{
         if (!preview.isConnected || reviewed.generation!==generation || reviewed.text!==requestText())
           throw new RangeError(t("Review this request again.","请重新核对请求。"));
@@ -201,7 +211,8 @@ export function requestControls(state, {session,isCurrent,select,commit,prepared
       h("label",{className:"field"},t("Goal (optional)","目标（选填）"),goal),
       h("label",{className:"field"},t("Time available (minutes)","可用时间（分钟）"),duration),
       gym && h("label",{className:"checkbox-field"},useGym,t("Use equipment at ","使用以下健身房的器械：")+gym.name),
-      h("label",{className:"checkbox-field"},choices,t("Request a regular and a shorter option","请求常规及较短两个方案"))),
+      h("label",{className:"checkbox-field"},choices,t("Request a regular and a shorter option","请求常规及较短两个方案")),
+      selected && h("label",{className:"checkbox-field"},structured,t("Ask for reasons for individual changes","请求逐项说明更改理由")),both),
     records.length>0 && h("details",{"data-sensitive":""},h("summary",{},t("Optional personal details","可选个人信息")),
       h("p",{className:"muted"},t("These choices apply to all listed sessions. Free text can mention other dates or personal information.",
         "这些选项适用于列出的全部训练。自由文本可能提及其他日期或个人信息。")),extras),

@@ -1,5 +1,9 @@
+import {sameData} from "./coach-fields.js";
+import {validUpdate} from "./coach-amend.js";
+const mayReopen=["advice","declined","applied","no-change","new"];
 import {validChoices,validFork} from "./coach-review.js";
-import {parseCoachChoices} from "./coach-plan.js";
+import {parseFeedback} from "./coach-protocol.js";
+import {readCoachReply} from "./coach-plan.js";
 import {t} from "./i18n.js";
 import {digest,requestById,referenceToken,sameRef,sourceRef,sourceSession,transferId,
   fields,instant,validDigest,validRef,validToken,unique} from "./coach-binding.js";
@@ -21,7 +25,7 @@ export function duplicateReply(state,ref,original) {
 }
 export function readOptions(original,state,requestId=null) {
   try {
-    const options=parseCoachChoices(original,state);
+    const options=parseFeedback(original,state,requestId);
     return {parse:"verified",options};
   } catch {
     return {parse:"unverified",options:[]};
@@ -30,7 +34,8 @@ export function readOptions(original,state,requestId=null) {
 export function prose(row) {
   if(row.parse!=="verified") return row.original;
   const text=row.original.replace(/^`{3}(?:json)?[^\S\r\n]*\r?\n[\s\S]*?^`{3}[^\S\r\n]*$/im,"").trim();
-  return text===row.original.trim()?"":text;
+  const outside=text===row.original.trim()?"":text;
+  return row.options[0]?.map ? [outside,readCoachReply(row.original).advice].filter(Boolean).join("\n\n"):outside;
 }
 export async function makeFeedback(state,{original,session,requestId=null,language="unknown",now=new Date()}) {
   if (!goodText(original) || !languages.includes(language))
@@ -63,11 +68,11 @@ export function decideAdvice(state,id,outcome,note="",now=new Date()) {
   const row=feedbackById(state,id);
   if (!review || !row || row.parse==="removed" || !goodNote(note) ||
       !["advice","declined","reopened"].includes(outcome) ||
-      (outcome==="reopened" ? !["declined","advice"].includes(review.status) || row.parse!=="verified" :
+      (outcome==="reopened" ? !mayReopen.includes(review.status) || row.parse!=="verified" :
         review.status!=="pending" || outcome==="declined" && row.parse!=="verified"))
     throw new RangeError(t("Reopen this review first.","请先重新打开此核对。"));
   review.status=outcome==="reopened"?"pending":outcome;
-  if(outcome==="reopened") review.choices=[];
+  if(outcome==="reopened") {review.choices=[];review.active=0;}
   state.coachDecisions.push({id:referenceToken(),feedbackId:id,option:null,outcome,note,at:now.toISOString()});
 }
 export function removeFeedback(state,id) {
@@ -83,12 +88,7 @@ export function removeFeedback(state,id) {
     for(const entry of applied) state.coachDecisions.push({...entry,note:""});
   }
 }
-export function sameData(x,y) {
-  if (x===y) return true;
-  if (!x || !y || typeof x!=="object" || typeof y!=="object" || Array.isArray(x)!==Array.isArray(y)) return false;
-  const keys=Object.keys(x);
-  return keys.length===Object.keys(y).length && keys.every(key=>Object.hasOwn(y,key) && sameData(x[key],y[key]));
-}
+export {sameData} from "./coach-fields.js";
 function validFeedbackRow(row,state) {
   if(!validToken(row?.id) || !instant(row?.receivedAt) || !validRef(row?.source)) return false;
   if(row.parse==="removed") return fields(row,["id","source","receivedAt","parse"]);
@@ -118,14 +118,18 @@ export function validFeedback(state) {
   for(const d of decisions) {
     const row=byId.get(d?.feedbackId);
     if (!row || !validToken(d.id) || !instant(d.at) || !goodNote(d.note)) return false;
+    if (d.outcome==="applied" || d.outcome==="no-change") {
+      if(!validUpdate(d,row,state) || row.parse!=="removed" && (history.get(row.id)??"pending")!=="pending") return false;
+      history.set(row.id,d.outcome);continue;
+    }
     if (d.outcome==="new") {
-      if (!validFork(d,row,state) || (history.get(row.id) ?? "pending")!=="pending") return false;
+      if (!validFork(d,row,state) || row.parse!=="removed" && (history.get(row.id) ?? "pending")!=="pending") return false;
       history.set(row.id,"new");continue;
     }
     if (!fields(d,["id","feedbackId","option","outcome","note","at"]) || d.option!==null ||
       !["advice","declined","reopened"].includes(d.outcome)) return false;
     const previous=history.get(row.id) ?? "pending";
-    if(d.outcome==="reopened" ? !["advice","declined"].includes(previous) : previous!=="pending") return false;
+    if(d.outcome==="reopened" ? !mayReopen.includes(previous) : previous!=="pending") return false;
     history.set(row.id,d.outcome==="reopened"?"pending":d.outcome);
   }
   return reviews.every(r=>{

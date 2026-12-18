@@ -187,6 +187,8 @@ export function renderSetEntry(session,actions,original,slot,{route="list",pickP
         btn(t("Gym","健身房"),()=>actions.update(draft=>{draft.cursor=null;}))));
     if (canUndoSwap(session)) root.append(btn(t("Undo swap","撤销替换"),()=>actions.update(draft=>requireChange(undoSwap(draft)))));
   }
+  const why=actions.explain?.(original,slot);
+  if(why) root.append(why);
   const receipt=h("div",{className:"entry-receipt",tabIndex:-1,"data-receipt":""});
   const latest=result ?? rows.find(row=>row.plannedSetId===session.ui?.lastLog?.address?.setId) ?? prior ?? rows.at(-1);
   const rest=restControl(session,actions);

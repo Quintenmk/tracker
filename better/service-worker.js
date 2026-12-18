@@ -1,4 +1,4 @@
-const RELEASE = "13eaa26052c7c963";
+const RELEASE = "b1450cb674be60fe";
 const PREFIX = `tracker:${self.registration.scope}:`;
 const CACHE = `${PREFIX}${RELEASE}`;
 const UPDATE_FLOW = new URL("./.tracker-update-flow", self.registration.scope).href;
@@ -6,7 +6,7 @@ const BETTER_PATH = new URL("./better/", self.registration.scope).pathname;
 const APP_SHELL = ["./src/three.js", "./src/three-chest.js", "./src/chest-stack-asset.js", "./assets/chest/selector.glb", "./src/three-mannequin.js", "./src/three-gym.js", "./assets/gym/mannequin.glb", "./src/three-crossover.js", "./assets/gym/cable-crossover.glb",
   "./src/gym-inventory.js", "./src/workout-archive.js", "./src/training-calendar.js",
   "./src/session-targets.js", "./src/session-overview.js", "./src/coach-handoff.js", "./src/coach-plan.js",
-  "./src/save-recovery.js", "./src/chronology.js", "./src/coach-request.js", "./src/coach-context.js", "./src/coach-review-ui.js", "./src/coach-review.js", "./src/advice-ui.js", "./src/coach-feedback.js", "./src/coach-binding.js",
+  "./src/save-recovery.js", "./src/chronology.js", "./src/coach-request.js", "./src/coach-context.js", "./src/coach-origin-ui.js", "./src/coach-origin.js", "./src/coach-amend-ui.js", "./src/coach-amend.js", "./src/coach-fields.js", "./src/coach-protocol.js", "./src/coach-review-ui.js", "./src/coach-review.js", "./src/advice-ui.js", "./src/coach-feedback.js", "./src/coach-binding.js",
   "./src/demo-poses.js", "./src/exercise-demo.js", "./src/station-editors.js", "./src/muscle-catalogue.js",
   "./src/exercise-swaps.js", "./src/similar-workouts.js", "./src/muscle-profiles.js",
   "./src/station-references.js", "./src/chest-how-to.js",

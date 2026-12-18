@@ -19,6 +19,7 @@ import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./
 import { renderLogger } from "./logger.js";
 import { sessionOverview } from "./session-overview.js";
 import {requestsFor,sourceSession} from "./coach-binding.js";
+import {whyTargets} from "./coach-origin-ui.js";
 import {adviceLinks,renderAdvice} from "./advice-ui.js";
 import {feedbackById} from "./coach-feedback.js";
 import { renderCoachHandoff } from "./coach-handoff.js";
@@ -326,7 +327,10 @@ function renderFailure(error,readFailed=false) {
       if(!failedChanges.length && pending.some(item=>item.reconfirm)) {
         resetStep=0;
         removePausedId=null;
+        const unsavedNote=view==="advice" && main.querySelector("[data-decision-note]")?.value;
         show();
+        const note=unsavedNote && main.querySelector("[data-decision-note]");
+        if(note) note.value=unsavedNote;
         setStatus(t("Review the action and confirm again.","请核对操作并重新确认。"));
       }
     });
@@ -940,7 +944,7 @@ function historyDetail(state) {
       button(t("Ask for advice","获取训练建议"), () => go("coach")),
       requestsFor(state,session).length>0 && h("small",{"data-prepared-count":""},t("Prepared requests","准备好的请求")+" · "+requestsFor(state,session).length)),
     better && adviceLinks(state,session,openAdvice),
-    better && renderHistorySets(session),
+    better && renderHistorySets(session,item=>whyTargets(state,session,item,null,{history:true})),
     isBetterEdition() && h("p",{className:"muted"},t("Copy for Claude and Share include full historical context, notes and pain reports. For a limited request, choose Ask for advice.",
       "复制给 Claude 和分享会包含完整历史背景、备注和疼痛报告。如需限制分享范围，请选择“获取训练建议”。")),
     h("div", { className: "buttons" }, button(t("Copy for Claude", "复制给 Claude"), doCopy, "primary"),
@@ -1067,7 +1071,7 @@ function backupInspection(local, backup) {
     }},h("summary",{},summary),list);
     return details;
   });
-  const names = {coachFeedback:t("private replies","私人回复"),coachReviews:t("advice reviews","建议核对"),coachDecisions:t("advice decisions","建议决定"),coachRequests:t("private coaching requests","私人训练建议请求"),gymInventory:t("gym and plate inventories","健身房及杠铃片清单"),settings:t("settings","设置"),baselineTests:t("baseline tests","基准测试"),independentTests:t("other tests","其它测试"),
+  const names = {coachOrigins:t("target explanations","目标说明"),coachFeedback:t("private replies","私人回复"),coachReviews:t("advice reviews","建议核对"),coachDecisions:t("advice decisions","建议决定"),coachRequests:t("private coaching requests","私人训练建议请求"),gymInventory:t("gym and plate inventories","健身房及杠铃片清单"),settings:t("settings","设置"),baselineTests:t("baseline tests","基准测试"),independentTests:t("other tests","其它测试"),
     painReports:t("pain reports","疼痛记录"),weekDecisions:t("weekly decisions","每周决定"),suggestionStates:t("suggestion decisions","建议处理记录"),
     variableHistory:t("variable history","参数历史"),anchorDate:t("cycle start date","周期开始日期"),nextSessionNumber:t("next session number","下次训练编号")};
   return h("section",{"data-backup-inspection":""},h("h3",{},t("Backup preview","备份预览")),
@@ -1415,7 +1419,7 @@ function show() {
       openHistory(id) { openSessionId=id; go("detail"); },
       openWorkout:openOccurrence
     }),
-    overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
+    overview: () => sessionOverview(state.draft,{explain:item=>whyTargets(state,state.draft,item),update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
       pause:()=>pauseWorkout(state.draft.id),cancel:cancelWorkoutControls(state.draft)}),
     advice:()=>renderAdvice(state,openAdviceId,{latest:()=>saved.state,back:()=>go(openSessionId?"detail":"history"),
       save:(change,options)=>save(change,{...options,after:()=>{if(options?.refresh!==false) formCommitted();options?.after?.();}})}),
@@ -1464,7 +1468,7 @@ function show() {
       };
       return h("div", {}, renderLogger(state.draft, {
         gymInventory:isBetterEdition() ? activeGymInventory(state) : null,
-        entrySettings:state.settings,
+        entrySettings:state.settings,explain:(item,slot)=>whyTargets(state,state.draft,item,slot),
         update: changeDraft, finish: () => go("review"), preferredLoadUnit: state.settings.loadUnit ?? "kg",
         pause:() => pauseWorkout(state.draft.id), phoneOverview:() => go("overview"),
         lookupHistory(catalogId) {

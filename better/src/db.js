@@ -12,6 +12,8 @@ const REVIEW_ENTRIES = 3;
 const AUDITED_DATES = 4;
 // Older writers cannot inspect or maintain private coaching references.
 const COACHING = 5;
+// Mapping, decisions and the history of target changes need a compatible writer.
+const COACH_HISTORY = 6;
 
 export class StaleStateError extends Error {
   constructor() {
@@ -38,7 +40,7 @@ function putState(store,record) {
 
 function connect(recovery=false) {
   return new Promise((resolve,reject)=>{
-    const schema=isBetterEdition()?COACHING:1;
+    const schema=isBetterEdition()?COACH_HISTORY:1;
     const request=recovery ? indexedDB.open(databaseName()) : indexedDB.open(databaseName(),schema);
     let blocked=false;
     request.onupgradeneeded=event=>{
@@ -62,7 +64,7 @@ function connect(recovery=false) {
     request.onsuccess=()=>{
       const db=request.result;
       if (blocked) { db.close(); return; }
-      if (recovery && ![1,SPLIT,REVIEW_ENTRIES,AUDITED_DATES,COACHING].includes(db.version)) {
+      if (recovery && ![1,SPLIT,REVIEW_ENTRIES,AUDITED_DATES,COACHING,COACH_HISTORY].includes(db.version)) {
         db.close();
         reject(new Error("Open this backup with the newer Tracker version."));
         return;

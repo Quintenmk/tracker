@@ -1,3 +1,4 @@
+import {validOrigins} from "./coach-fields.js";
 import {validFeedback} from "./coach-feedback.js";
 import {transferId,validRequests} from "./coach-binding.js";
 import { validSetEntries } from "./set-entry.js";
@@ -584,6 +585,7 @@ function validateState(state) {
   }, "variable changes");
   requireRecord(validRequests(state),"private coaching requests");
   requireRecord(validFeedback(state),"saved advice and decisions");
+  requireRecord(validOrigins(state),"target origins");
   return state;
 }
 
@@ -610,6 +612,10 @@ function needsCurrentReader(state) {
 const dated=session=>Array.isArray(session?.editHistory) && session.editHistory.some(edit=>
   Array.isArray(edit?.changes) && edit.changes.some(change=>change?.path==="trainingDate"));
 function backupVersion(state) {
+  if (state?.coachOrigins!==undefined || Array.isArray(state?.coachDecisions) && state.coachDecisions.some(d=>d?.mapping) ||
+      Array.isArray(state?.coachRequests) && state.coachRequests.some(r=>r?.preferences?.protocol) ||
+      Array.isArray(state?.coachReviews) && state.coachReviews.some(review=>Array.isArray(review?.choices) &&
+        review.choices.some(c=>c?.edit || Array.isArray(c?.rows) && c.rows.some(r=>r?.source)))) return 6;
   if (state?.coachFeedback!==undefined) return 5;
   if (state?.coachRequests!==undefined) return 4;
   if (Array.isArray(state?.sessions) && state.sessions.some(dated)) return 3;
@@ -674,7 +680,7 @@ export function inspectBackup(local, incoming) {
   const sessions = backupSessions(incoming);
   compare("session",backupSessions(local),sessions,row => transferId(row.record));
   const dates = sessions.map(row => row.record.trainingDate).sort();
-  const otherChanges = ["coachFeedback","coachReviews","coachDecisions","coachRequests","gymInventory","settings","baselineTests","independentTests","painReports","weekDecisions",
+  const otherChanges = ["coachFeedback","coachReviews","coachDecisions","coachOrigins","coachRequests","gymInventory","settings","baselineTests","independentTests","painReports","weekDecisions",
     "suggestionStates","variableHistory","anchorDate","nextSessionNumber"].filter(key=>!sameBackupValue(local[key],incoming[key]));
   return {groups,firstDate:dates[0],lastDate:dates.at(-1),otherChanges};
 }

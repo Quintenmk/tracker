@@ -54,7 +54,7 @@ export function renderAdvice(state,id,{back,save,latest}) {
     h("div",{className:"buttons"},
       btn(t("Keep advice only","仅保留建议"),()=>decide("advice")),
       btn(t("Decline all changes","拒绝全部更改"),()=>decide("declined"))));
-  else if (row.parse==="verified" && ["declined","advice"].includes(review.status))
+  else if (row.parse==="verified" && ["declined","advice","applied","no-change","new"].includes(review.status))
     actions.append(btn(t("Review again","再次核对"),()=>decide("reopened"),{className:"primary full"}));
   const history=decisionsFor(state,id);
   return h("section",{"data-saved-advice":id},
@@ -68,6 +68,10 @@ export function renderAdvice(state,id,{back,save,latest}) {
     originalReply(row),
     h("section",{className:"card"},h("h2",{},t("My decision","我的决定")),actions,
       history.map(d=>h("article",{"data-decision":d.id},h("p",{},d.at.slice(0,16).replace("T"," ")+" UTC · "+status(d.outcome)),
+        d.destination && h("p",{"data-destination":d.destination.id},(d.destination.name??state.workouts.find(p=>p.id===d.destination.id)?.name)+" · "+
+          (d.destination.previous?"v"+d.destination.previous+" → ":"")+"v"+d.destination.version),
+        d.outcome==="applied" && h("p",{},t("Unstarted dates at approval","确认时未开始的日期")+" · "+
+          (d.slots.filter(s=>!s.link).map(s=>s.date).join(", ")||t("None","无"))),
         d.note && h("p",{className:"reply-prose",dir:"auto"},d.note)))),
     row.parse==="verified" && review.status==="pending" && optionReview(state,id,{latest,save,note}),
     h("details",{className:"card"},h("summary",{},t("Remove advice","移除建议")),

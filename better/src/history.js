@@ -145,7 +145,7 @@ function renderAudit(session) {
     }));
 }
 
-export function renderHistorySets(session) {
+export function renderHistorySets(session,explain) {
   const heading = session.snapshot.workout ? t("Planned and actual results", "计划与实际完成") :
     t("Planned and actual sets", "计划与实际完成");
   return h("section", { className: "history-set-list" }, h("h2", {}, heading),
@@ -154,7 +154,7 @@ export function renderHistorySets(session) {
       const stack = chestStackLine(entry);
       return h("article", {className: "card", "data-history-exercise":plan.id}, h("h3", {tabIndex:-1}, exerciseName(plan)),
         isBetterEdition() ? h("details",{},h("summary",{},t("Original target and changes","原始目标与调整")),
-          h("p",{},targetText(plan)),plan.sets.map(slot=>{
+          h("p",{},targetText(plan)),explain?.(plan),plan.sets.map(slot=>{
             const override=sessionTargetText(session,plan,slot,true);
             return override && h("p",{},effortName(plan,slot.ordinal)+" · "+override);
           })) : h("p", {className: "muted"}, targetText(plan)),

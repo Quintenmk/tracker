@@ -1,26 +1,16 @@
 import {fields,requestById,sourceSession,sourceRef,itemAlias,ordinal,validRef,text,unique,referenceToken} from "./coach-binding.js";
-import {feedbackById,reviewFor,readOptions,sameData} from "./coach-feedback.js";
+import {groups,offered,takeGroup,validEdit,sameData,addOrigins,targets,differs} from "./coach-fields.js";
+import {feedbackById,reviewFor,readOptions} from "./coach-feedback.js";
 import {compareCoachTargets,existingCoachPlan} from "./coach-plan.js";
 import {createWorkout,validateWorkoutItems} from "./workouts.js";
 import {exerciseCatalog} from "./programs.js";
 import {dateAtRevision} from "./chronology.js";
 import {t} from "./i18n.js";
 
-export const groups={sets:["sets"],repsMin:["repsMin","repsMax"],targetLoad:["targetLoad"],
-  restS:["restS"],durationS:["durationS"],distanceM:["distanceM"],inclinePct:["inclinePct"]};
 const check=(condition,en="This comparison changed. Review it again.",zh="比较内容已更改。请重新核对。")=>{
   if(!condition) throw new RangeError(t(en,zh));
 };
 const approved=value=>Array.isArray(value) && unique(value) && value.every(key=>Object.hasOwn(groups,key));
-export const offered=(item,key)=>groups[key].every(name=>item?.[name]!=null);
-export const groupValue=(item,key)=>Object.fromEntries(groups[key].filter(name=>item?.[name]!=null).map(name=>[name,item[name]]));
-export const differs=(a,b,key)=>!sameData(groupValue(a,key),groupValue(b,key));
-export function takeGroup(target,from,key) {
-  for(const name of groups[key]) {
-    if(from?.[name]==null) delete target[name];
-    else target[name]=structuredClone(from[name]);
-  }
-}
 export function revisionSource(state,ref) {
   const session=sourceSession(state,ref);
   if (!session) return;
@@ -40,7 +30,7 @@ export function comparisonContext(state,row) {
 }
 export function defaultChoice(state,row,option=0) {
   const {scope}=comparisonContext(state,row);
-  return {option,scope,rows:row.options[option].items.map(()=>({include:true,retain:[],source:"",accept:[]}))};
+  return {option,scope,rows:row.options[option].items.map((_,i)=>({include:true,retain:[],source:row.options[option].map?.[i]??"",accept:[]}))};
 }
 export function validChoices(review,row,state) {
   const source=state && sourceSession(state,row.source);
@@ -48,28 +38,34 @@ export function validChoices(review,row,state) {
   function validRetention(c,item,i) {
     if(!item.retain.length || !source) return true;
     if(!comparison.has(c.option)) comparison.set(c.option,compareCoachTargets(source,row.options[c.option].items,
-      new Map(exerciseCatalog(state).map(e=>[e.id,e]))).rows);
+      new Map(exerciseCatalog(state).map(e=>[e.id,e])),c.rows.map(r=>r?.source)).rows);
     return item.retain.every(key=>comparison.get(c.option)[i].changes?.some(ch=>ch.keys[0]===key && ch.reusable));
   }
   const validOption=i=>Number.isSafeInteger(i) && i>=0 && i<row.options.length;
   return (validOption(review.active) || !row.options.length && review.active===0) &&
     Array.isArray(review.choices) && unique(review.choices.map(c=>c?.option)) && review.choices.every(c=>{
       const s=c?.scope;
-      return fields(c,["option","scope","rows"]) && validOption(c.option) &&
+      return (fields(c,["option","scope","rows"]) || fields(c,["option","scope","rows","edit"])) && validOption(c.option) &&
         fields(s,["refs","id","version","archived"]) && typeof s.archived==="boolean" &&
         (s.id===null ? s.version===null : text(s.id) && ordinal(s.version)) &&
         Array.isArray(s.refs) && s.refs.length>0 && s.refs.every(ref=>ref===null || validRef(ref)) &&
-        Array.isArray(c.rows) && c.rows.length===row.options[c.option].items.length && c.rows.every((item,i)=>
+        Array.isArray(c.rows) && c.rows.length===row.options[c.option].items.length &&
+        unique(c.rows.map(v=>v?.source).filter(k=>k && k!=="new")) && c.rows.every((item,i)=>
           fields(item,["include","retain","source","accept"]) && typeof item.include==="boolean" &&
           approved(item.accept) && approved(item.retain) &&
-          validRetention(c,item,i) && item.source==="" && !item.accept.length);
+          validRetention(c,item,i) && typeof item.source==="string" &&
+          (item.source==="" || item.source==="new" || (source?source.snapshot.exercises.some((_,n)=>itemAlias(n)===item.source):
+            /^[A-Z]{1,3}$/.test(item.source))) &&
+          (!item.accept.length || item.source && item.source!=="new") &&
+          item.accept.every(key=>offered(row.options[c.option].items[i],key))) &&
+        (!Object.hasOwn(c,"edit") || validEdit(c.edit,c.rows));
     });
 }
 export function savedChoice(state,row,option) {
   const review=reviewFor(state,row.id);
   return review?.choices.find(c=>c.option===option) ?? defaultChoice(state,row,option);
 }
-function checkedReview(state,id,option) {
+export function checkedReview(state,id,option) {
   const row=feedbackById(state,id),review=reviewFor(state,id);
   check(row?.parse==="verified" && review?.status==="pending" && !!row.options[option]);
   const parsed=readOptions(row.original,state,row.requestId);
@@ -90,17 +86,43 @@ export function setChoice(state,id,option,patch,{reset=false}={}) {
   check(validChoices(next,row,state));
   Object.assign(review,next);
 }
+export function mapSource(state,row,choice,index,source) {
+  check(source==="new" || source==="" || sourceSession(state,row.source)?.snapshot.exercises.some((_,i)=>itemAlias(i)===source));
+  const before=compareMapped(state,row,choice);
+  const target=choice.rows[index];
+  check(target && !choice.rows.some((r,i)=>i!==index && r.source===source && source && source!=="new"));
+  target.source=source;
+  if(choice.edit) {
+    const edit=choice.edit;
+    edit.order=false;
+    edit.keep=edit.keep.filter(entry=>!entry.startsWith(index+"/"));
+    edit.clearStep=edit.clearStep.filter(i=>i!==index);
+    edit.structural=edit.structural.filter(i=>i!==index);
+    const mapped=sourceSession(state,row.source)?.snapshot.exercises.find((_,n)=>itemAlias(n)===source);
+    if(mapped) edit.remove=edit.remove.filter(id=>id!==mapped.id);
+  }
+  const after=compareMapped(state,row,choice);
+  for(const [i,r] of after.rows.entries()) {
+    if(r.original?.id!==before.rows[i].original?.id) {
+      choice.rows[i].retain=[];
+    }
+    if(i===index || r.original?.id!==before.rows[i].original?.id) choice.rows[i].accept=[];
+  }
+}
+function compareMapped(state,row,choice) {
+  return compareCoachTargets(revisionSource(state,row.source),row.options[choice.option].items,
+    new Map(exerciseCatalog(state).map(e=>[e.id,e])),choice.rows.map(r=>r.source));
+}
 export function compareOption(state,row,option) {
   const context=comparisonContext(state,row);
   const choice=savedChoice(state,row,option);
   const proposal=row.options[option];
   const entries=new Map(exerciseCatalog(state).map(e=>[e.id,e]));
-  const compared=compareCoachTargets(context.original,proposal.items,entries);
+  const compared=compareMapped(state,row,choice);
   const sourceItems=context.original?.snapshot.exercises ?? [];
   const rows=compared.rows.map((r,index)=>{
     const selection=choice.rows[index];
-    const planned=sourceItems.find((item,i)=>itemAlias(i)===selection.source);
-    const original=planned ?? (selection.source==="new" ? null:r.original);
+    const original=r.original;
     const current=context.destination?.items.find(item=>item.id===original?.id);
     const evidence=context.original?.actual.exercises.find(item=>item.exerciseId===original?.id);
     const chosen=structuredClone(r.proposed);
@@ -109,7 +131,8 @@ export function compareOption(state,row,option) {
       takeGroup(chosen,r.baseline,key);
     }
     const position=sourceItems.indexOf(original);
-    return {...r,selection,current,original,evidence,chosen,index,alias:position<0?null:itemAlias(position),
+    const reasons=proposal.reasons?.filter(reason=>reason.field!=="remove" && reason.item===index+1 && reason.source===selection.source) ?? [];
+    return {...r,selection,current,original,evidence,chosen,index,reasons,alias:position<0?null:itemAlias(position),
       reordered:position>=0 && position!==index,entry:entries.get(r.proposed.catalogId)};
   });
   const retained=rows.filter(r=>r.selection.include).map(r=>r.chosen);
@@ -133,13 +156,41 @@ export function saveFork(state,proof,note="",now=new Date()) {
   const created=createWorkout(state,proof.fresh);
   const review=reviewFor(state,id);
   review.status="new";
-  state.coachDecisions.push({id:referenceToken(),feedbackId:id,option,outcome:"new",note,at:now.toISOString(),
-    destination:{id:created.id,version:1}});
+  const source=revisionSource(state,feedbackById(state,id).source);
+  const mapping=[];
+  for(const [index,selection] of proof.choice.rows.entries()) {
+    if(!selection.include)continue;
+    const target=created.items[mapping.length];
+    const original=source.snapshot.exercises.find((_,position)=>itemAlias(position)===selection.source);
+    mapping.push({position:index+1,source:selection.source,from:original?.id??null,to:target.id,
+      accepted:targets.filter(key=>offered(target,key) && !selection.retain.includes(key))});
+  }
+  const decision={id:referenceToken(),feedbackId:id,option,outcome:"new",note,at:now.toISOString(),
+    destination:{id:created.id,version:1},after:structuredClone(created.items),mapping};
+  state.coachDecisions.push(decision);
+  addOrigins(state,decision);
   return created;
 }
 export function validFork(d,row,state) {
-  return fields(d,["id","feedbackId","option","outcome","note","at","destination"]) &&
-    (d.option===0 || d.option===1) && (row.parse==="removed" || row.options[d.option]) &&
-    fields(d.destination,["id","version"]) && d.destination.version===1 &&
-    state.workouts?.some(item=>item.id===d.destination.id);
+  const legacy=["id","feedbackId","option","outcome","note","at","destination"];
+  if(![0,1].includes(d.option) || row.parse!=="removed" && !row.options[d.option] ||
+      !fields(d.destination,["id","version"]) || d.destination.version!==1) return false;
+  const plan=state.workouts?.find(item=>item.id===d.destination.id);
+  if(!plan)return false;
+  if(fields(d,legacy)) return true;
+  if(!fields(d,[...legacy,"after","mapping"]) || !Array.isArray(d.after) || !d.after.length ||
+      !Array.isArray(d.mapping) || d.mapping.length!==d.after.length || plan.version===1 && !sameData(plan.items,d.after)) return false;
+  try {if(!sameData(validateWorkoutItems(d.after,exerciseCatalog(state)),d.after))return false;}catch{return false;}
+  const exercises=sourceSession(state,row.source)?.snapshot.exercises;
+  return d.mapping.every((m,i)=>{
+    const after=d.after[i],proposed=row.options?.[d.option]?.items[m?.position-1];
+    if(!fields(m,["position","source","from","to","accepted"]) || !ordinal(m.position) || m.position>40 ||
+      i && m.position<=d.mapping[i-1].position || m.to!==after.id || typeof m.source!=="string" ||
+      !Array.isArray(m.accepted) || !unique(m.accepted) || row.parse!=="removed" && proposed?.catalogId!==after.catalogId) return false;
+    if(!m.source || m.source==="new") {if(m.from!==null) return false;}
+    else if(!text(m.from) || !/^[A-Z]{1,3}$/.test(m.source) ||
+      exercises && !exercises.some((r,n)=>itemAlias(n)===m.source && r.id===m.from)) return false;
+    return m.accepted.every(key=>targets.includes(key) && offered(after,key) && (!proposed || !differs(after,proposed,key)));
+  }) && unique(d.mapping.map(m=>m.from).filter(Boolean));
+
 }

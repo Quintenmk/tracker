@@ -698,3 +698,22 @@ html[data-version="better"] :is(.coach-handoff,[data-saved-advice]) select { max
     #game-phone #navigation .nav-icon { display:none; }
   }
 }
+
+[data-update-editor], [data-fork-editor] { margin-top:1rem; }
+[data-update-editor] > summary, [data-fork-editor] > summary, [data-unchanged-dates] > summary,
+[data-revised-source] > summary, [data-retained-items] > summary { min-height:48px; padding-block:.7rem; }
+[data-amend-field], [data-scope-dates] { margin-block:.45rem; padding:.7rem; border:1px solid var(--line); border-radius:.6rem; }
+[data-preview-update] { margin-top:.75rem; }
+[data-final-update] ol { padding-inline-start:1.55rem; }
+[data-final-update] li { margin-bottom:.45rem; }
+[data-update-row] .checkbox-field { line-height:1.35; }
+
+.why-targets { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; }
+.why-targets button, .why-targets summary { min-width:48px; min-height:48px; overflow-wrap:anywhere; }
+.why-targets summary { display:flex; align-items:center; cursor:pointer; }
+.why-targets summary::after { content:" +"; }
+.why-targets > p { flex: 1 1 100%; }
+[data-origin-decision] { overflow-wrap:anywhere; color:#fff9ed; }
+[data-origin-decision] .card { color:var(--ink); }
+[data-origin-decision] .source-sets p { padding-block:.35rem; }
+[data-origin-decision] > .warning { color:#ffccae; }

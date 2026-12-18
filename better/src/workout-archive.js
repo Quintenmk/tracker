@@ -1,3 +1,4 @@
+import {originsFor,originLabel} from "./coach-origin.js";
 import {decisionsFor,feedbackFor} from "./coach-feedback.js";
 import { formatHistory } from "./format.js";
 import { activeLanguage, t } from "./i18n.js";
@@ -54,9 +55,16 @@ export function readableArchive(state,language=activeLanguage(),{includeAdvice=f
     const advice=includeAdvice && record.status==="finished" ? feedbackFor(state,record).map(row=>
       "<section><h3>"+tr("Private advice","私人建议")+" · "+escape(row.receivedAt.slice(0,10))+" · r"+row.source.revision+
         "</h3><p>"+escape(row.original)+"</p>"+decisionsFor(state,row.id).map(d=>"<p>"+escape(d.at+" · "+d.outcome+(d.note?" · "+d.note:""))+"</p>").join("")+"</section>").join("") : "";
+    const origins=includeAdvice ? record.snapshot.exercises.flatMap((ex,index)=>originsFor(state,record,ex).map(info=>{
+      const {decision,after,origin,source,removed,revised,row,reason}=info;
+      const title=tr("Exercise ","动作 ")+(index+1)+" · "+originLabel(after,origin.field,language)+" · v"+origin.from;
+      const context=source?"#"+source.number+" · "+source.trainingDate+" · r"+row.source.revision:tr("Origin unavailable","来源不可用");
+      const meaning=removed?tr("Explanation removed","说明已删除"):reason||tr("Reason not supplied","未提供理由");
+      return "<p>"+escape([title,context,decision.at.slice(0,10),revised?tr("Earlier revision","早期修订版"):null,meaning].filter(Boolean).join(" · "))+"</p>";
+    })).join("") : "";
     return '<article id="workout-'+i+'"><h2>'+label(entry)+"</h2>"+historyMarkup(formatHistory(record,language,{actions:false}))+
       (audit ? "<h3>"+tr("Correction history","修改历史")+"</h3>"+audit : "")+
-      advice+'<a href="#contents">'+tr("Workout index","训练目录")+"</a></article>";
+      origins+advice+'<a href="#contents">'+tr("Workout index","训练目录")+"</a></article>";
   });
   return '<!doctype html><html lang="'+(language==="zh-CN"?"zh-CN":"en")+'"><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'+

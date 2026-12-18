@@ -1,3 +1,4 @@
+import {parseFeedback} from "./coach-protocol.js";
 import {setChoice} from "./coach-review.js";
 import {targetText,targetKeys,planSummary} from "./coach-review-ui.js";
 import {receivedLanguage,originalReply} from "./advice-ui.js";
@@ -7,7 +8,7 @@ import { h } from "./dom.js";
 import { t } from "./i18n.js";
 import { requestControls } from "./coach-request.js";
 import { newestFirst } from "./chronology.js";
-import { compareCoachTargets, existingCoachPlan, parseCoachChoices } from "./coach-plan.js";
+import { compareCoachTargets, existingCoachPlan } from "./coach-plan.js";
 import { activeGymInventory } from "./gym-inventory.js";
 import { stationForExercise } from "./gym-layout.js";
 import { exerciseCatalog } from "./programs.js";
@@ -139,9 +140,13 @@ export function renderCoachHandoff(state, {save, back, session, isCurrent,commit
         "关联记录已更改。请保留此回复，或对照更正后的训练核对。");return;
     }
     let plans;
-    try { plans = parseCoachChoices(reply.value, state); }
+    try { plans=parseFeedback(reply.value,latest(),request?.id); }
     catch (error) { feedback.textContent = error.message; return; }
     draft.original=original;draft.link=reviewedLink;
+    if(plans[0].map) {
+      feedback.textContent=t("Save the reply to compare individual reasons with the recorded sets.","保存回复以对照记录的组次逐项核对理由。");
+      return;
+    }
     const chooser=h("select",{onChange:()=>{
       lock(true);
       draft.active=Number(chooser.value);

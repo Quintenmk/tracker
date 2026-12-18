@@ -1,3 +1,4 @@
+import {priorExcerpts} from "./coach-origin.js";
 import { compareSessions, newestFirst, planIdentity } from "./chronology.js";
 import { changeText, exerciseBlocks, painText, runLines, sampleText, testText } from "./format.js";
 import { activeLanguage, t } from "./i18n.js";
@@ -104,7 +105,7 @@ export function additiveOptions(state, session, language=activeLanguage()) {
     items.push({id:"decision/"+decision.id,label:[tr("Earlier suggestion","以往建议"),decision.sourceDate,
       "#"+decision.sourceNumber,term(decision.variableId,language),changeText(decision,language),term(decision.status,language)].join(" · ")});
   }
-  return items;
+  return [...items,...priorExcerpts(state,session,language)];
 }
 
 export function customNames(sessions) {

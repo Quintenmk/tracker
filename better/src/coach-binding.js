@@ -30,7 +30,7 @@ export function requestRecord(state,session,language,scope,opts,hash,id=referenc
   return {id,status:"prepared",createdAt:now.toISOString(),language,source:sourceRef(session),
     included:coachSessions(state,session,scope).map(sourceRef),plan:plan?{id:plan.id,version:plan.version}:null,
     aliases:aliasesFor(session),scope,digest:hash,
-    preferences:{minutes:Number.isInteger(opts.minutes)?opts.minutes:null,goal:opts.goal?.trim()?opts.goal:"",
+    preferences:{...(opts.token?{protocol:"tracker-feedback-v2",bilingual:!!opts.bilingual}:{}),minutes:Number.isInteger(opts.minutes)?opts.minutes:null,goal:opts.goal?.trim()?opts.goal:"",
       alternatives:!!opts.alternatives,gym:gym?{id:gym.id,stations:[...gym.stations]}:null,catalogueScope:opts.catalogueScope},
     consent:{...Object.fromEntries(permissionKeys.map(key=>[key,!!opts[key]])),
       extras:[...(opts.extras ?? [])],customIds:[...(opts.customIds ?? [])]}};
@@ -81,7 +81,9 @@ export function validRequest(r,state) {
     if ((original ? original.id!==plan?.id || original.version!==plan?.version : plan!==null) ||
         match.length!==aliases.length || match.some((row,i)=>Object.keys(row).some(key=>row[key]!==aliases[i][key]))) return false;
   }
-  if (!fields(p,["minutes","goal","alternatives","gym","catalogueScope"]) ||
+  const opts=["minutes","goal","alternatives","gym","catalogueScope"];
+  if (!(fields(p,opts) || fields(p,[...opts,"protocol","bilingual"]) && p.protocol==="tracker-feedback-v2" &&
+      typeof p.bilingual==="boolean" && !!source) ||
       !(p.minutes===null || ordinal(p.minutes) && p.minutes<=1440) || typeof p.goal!=="string" || p.goal.length>500 ||
       typeof p.alternatives!=="boolean" || !["relevant","full"].includes(p.catalogueScope) ||
       !(p.gym===null || fields(p.gym,["id","stations"]) && text(p.gym.id) && list(p.gym.stations))) return false;

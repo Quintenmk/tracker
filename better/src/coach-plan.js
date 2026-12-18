@@ -1,3 +1,4 @@
+import {itemAlias} from "./coach-binding.js";
 import { additiveOptions, coachCatalogue, coachSessions, coachingRecord } from "./coach-context.js";
 export { coachSessions } from "./coach-context.js";
 import { activeLanguage, t } from "./i18n.js";
@@ -13,11 +14,17 @@ const exactFields = (value, allowed) => value && typeof value === "object" && !A
 // Keep rep ranges and weight/unit/basis together when accepting or reverting a proposal.
 const coachTargetGroups = [["sets"], ["repsMin","repsMax"], ["restS"], ["targetLoad"], ["distanceM"], ["durationS"], ["inclinePct"]];
 
-export function compareCoachTargets(session, items, catalogue) {
+export function compareCoachTargets(session, items, catalogue, mapping=[]) {
   const remaining = [...(session?.snapshot.exercises ?? [])];
-  const rows = items.map(proposed => {
+  const source=session?.snapshot.exercises ?? [];
+  const reserved=new Set(mapping.filter(Boolean));
+  const rows = items.map((proposed,position) => {
     const entry = catalogue.get(proposed.catalogId);
+    const assignment=mapping[position];
     const index = remaining.findIndex(ex => {
+      const alias=itemAlias(source.indexOf(ex));
+      if(assignment) return assignment===alias;
+      if(reserved.has(alias)) return false;
       if (ex.catalogKey && ex.catalogKey !== entry.key) return false;
       if (ex.catalogId) return ex.catalogId === entry.id;
       return ex.name === entry.name && (ex.variableId === entry.id || ex.id === entry.id);
@@ -33,6 +40,9 @@ export function compareCoachTargets(session, items, catalogue) {
       baseline.targetLoad = {value,unit,basis};
     }
     const changes = [];
+    const replaced=original.catalogId ? original.catalogId!==entry.id || (original.catalogKey??null)!==(entry.key??null) :
+      original.name!==entry.name;
+    if(replaced) return {proposed,original,baseline,changes,replaced};
     for (const keys of coachTargetGroups) {
       const restRange = keys[0] === "restS" && original.restS?.max !== baseline.restS;
       if (!restRange && keys.every(key => JSON.stringify(baseline[key]) === JSON.stringify(proposed[key]))) continue;
@@ -76,6 +86,16 @@ export function formatCoachRequest(state, session, language = activeLanguage(), 
   const item={catalogId:illustration.id,sets:3,restS:90};
   if (illustration.repsMin!=null) Object.assign(item,{repsMin:8,repsMax:10});
   const example = {format, name: tr("Next workout", "下次训练"), items:[item]};
+  const choices=alternatives?[example,{...example,name:tr("Short option","简短方案"),items:[{...item,sets:2}]}]:[example];
+  const specific=!!options.token && !!session;
+  const aliases=(session?.snapshot.exercises ?? []).map((ex,i)=>({
+    alias:itemAlias(i),id:ex.catalogId??ex.variableId??ex.id
+  }));
+  const mapped=aliases.find(a=>a.id===illustration.id)?.alias ?? "new";
+  const sample=specific?{format:"tracker-feedback-v2",request:options.token,advice:tr("General advice","整体建议"),
+    options:choices.map(plan=>({plan,map:[{item:1,source:mapped}],reasons:[{item:1,source:mapped,field:"restS",
+      text:tr("Explain the proposed rest here.","在此说明建议休息时间的理由。")}]}))}:
+    alternatives?{format:"tracker-workout-choices-v1",plans:choices}:example;
   const guide = [
     ...sessions.flatMap((item,index) => [index ? tr("Earlier workout","以往训练") : tr("Selected workout","本次选中的训练"),
       coachingRecord(item,language,options)]),
@@ -83,13 +103,22 @@ export function formatCoachRequest(state, session, language = activeLanguage(), 
     ...additiveOptions(state,session,language).filter(item=>extras.includes(item.id)).map(item=>item.label),
     goal.trim() && tr("My goal","我的目标")+" · "+goal,
     Number.isInteger(minutes) && minutes>=1 && minutes<=1440 ? tr("Available training time","可用训练时间")+" · "+minutes+" "+tr("minutes","分钟") : null,
-    tr("Reply in English.","请使用简体中文回复。"),
+    specific && options.bilingual ? tr("Give advice and reasons in English and Simplified Chinese.","请用英语和简体中文给出建议和理由。") :
+      tr("Reply in English.","请使用简体中文回复。"),
     tr("Review my recorded workouts and propose my next workout. Treat missing measurements as unknown. Keep planned targets separate from performed results.",
       "请根据我的实际训练记录拟定下一次训练。缺失的测量值视为未知，区分计划目标和已完成的成绩。"),
     alternatives ? tr("Return two choices in one fenced JSON block: your regular proposal and a shorter alternative. Each choice uses the workout format below and a distinct name.",
       "在一个 JSON 代码块中提供两个不同名称的选项：常规训练和较短方案。每个选项采用下方的训练格式。") :
       tr("You may include advice. Put exactly one workout proposal in a fenced JSON block.","可以附上建议，请在一个 JSON 代码块中放入一个训练提案。"),
-    JSON.stringify(alternatives ? {format:"tracker-workout-choices-v1",plans:[example,{...example,name:tr("Short option","简短方案"),items:[{...example.items[0],sets:2}]}]} : example),
+    ...(specific ? [
+      tr("Give a short, readable reason for each proposed change based on the recorded sets. State any uncertainty. Use the same request reference in your reply.",
+        "请根据记录的组次，简短说明每个更改的理由。不确定时请说明。回复中请使用相同的请求索引。"),
+      tr("Selected workout in order","所选训练的动作顺序")+" · "+aliases.map((row,i)=>row.alias+" = "+(i+1)+
+        (catalogue.some(item=>item.id===row.id)?" ("+row.id+")":"")).join(", "),
+      tr("Map every item position starting at 1 to an original alias (once per option) or new. Reasons must use the same position and alias. Fields can be sets, repsMin for the whole range, targetLoad, restS, distanceM, durationS, inclinePct, add, replace or reorder. For remove only, use the omitted source position and its alias.",
+        "从 1 开始，将每一项对应到原动作代号（每个方案内限用一次）或 new。理由须使用对应的位置和代号。字段可以是 sets、repsMin（次数范围）、targetLoad、restS、distanceM、durationS、inclinePct、add、replace 或 reorder。仅对 remove 使用省略动作的原位置与代号。")
+    ]:[]),
+    JSON.stringify(sample),
     gym ? tr("Use only exercises from the station-filtered catalogue below.","仅使用下方按可用训练站筛选后的目录中的动作。") : null,
     tr("Use an existing catalogId in each item. Include sets (1–50) and restS (0–3600 seconds). When reps are listed, include both repsMin and repsMax (1–500). For holds, cardio and tests use only the supported fields shown below. Order items as they should be performed. Up to 40 items.",
       "每个训练项目使用下表已有的 catalogId，填写 sets（1–50 组）和 restS（0–3600 秒）。有次数要求时填写 repsMin 和 repsMax（1–500 次）。静力动作、有氧和测试仅使用表中支持的字段。按训练顺序排列，最多 40 项。"),
