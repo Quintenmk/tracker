@@ -1,3 +1,5 @@
+import {validFeedback} from "./coach-feedback.js";
+import {transferId,validRequests} from "./coach-binding.js";
 import { validSetEntries } from "./set-entry.js";
 import { compareSessions, dateAtRevision, hasRecordedDate, validTrainingDate } from "./chronology.js";
 import { localDate, linkedPainIssues, buildSessionClose, createState, DAYS, reconsiderSession, SCORE_STANDARD } from "./model.js";
@@ -580,6 +582,8 @@ function validateState(state) {
           && entry.before.id === entry.variableId && entry.after.id === entry.variableId
     );
   }, "variable changes");
+  requireRecord(validRequests(state),"private coaching requests");
+  requireRecord(validFeedback(state),"saved advice and decisions");
   return state;
 }
 
@@ -606,6 +610,8 @@ function needsCurrentReader(state) {
 const dated=session=>Array.isArray(session?.editHistory) && session.editHistory.some(edit=>
   Array.isArray(edit?.changes) && edit.changes.some(change=>change?.path==="trainingDate"));
 function backupVersion(state) {
+  if (state?.coachFeedback!==undefined) return 5;
+  if (state?.coachRequests!==undefined) return 4;
   if (Array.isArray(state?.sessions) && state.sessions.some(dated)) return 3;
   return needsCurrentReader(state) ? 2 : BACKUP_VERSION;
 }
@@ -668,7 +674,7 @@ export function inspectBackup(local, incoming) {
   const sessions = backupSessions(incoming);
   compare("session",backupSessions(local),sessions,row => transferId(row.record));
   const dates = sessions.map(row => row.record.trainingDate).sort();
-  const otherChanges = ["gymInventory","settings","baselineTests","independentTests","painReports","weekDecisions",
+  const otherChanges = ["coachFeedback","coachReviews","coachDecisions","coachRequests","gymInventory","settings","baselineTests","independentTests","painReports","weekDecisions",
     "suggestionStates","variableHistory","anchorDate","nextSessionNumber"].filter(key=>!sameBackupValue(local[key],incoming[key]));
   return {groups,firstDate:dates[0],lastDate:dates.at(-1),otherChanges};
 }
@@ -689,10 +695,6 @@ export function resetState(state) {
 
 function validTransferId(id) {
   return text(id) && id.length <= 255 && !/\s/.test(id);
-}
-
-function transferId(session) {
-  return session.transferId ?? `legacy:${session.id}:${session.startedAt}:${session.timeZone}:${session.day}`;
 }
 
 export function encodeWorkoutTransfer(session) {

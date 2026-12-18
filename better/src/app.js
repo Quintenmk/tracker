@@ -18,6 +18,9 @@ import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./
 
 import { renderLogger } from "./logger.js";
 import { sessionOverview } from "./session-overview.js";
+import {requestsFor,sourceSession} from "./coach-binding.js";
+import {adviceLinks,renderAdvice} from "./advice-ui.js";
+import {feedbackById} from "./coach-feedback.js";
 import { renderCoachHandoff } from "./coach-handoff.js";
 import { renderTrainingCalendar, openScheduledWorkout } from "./training-calendar.js";
 import { canUndoSwap, effectiveExercise, lastVariationSession } from "./exercise-swaps.js";
@@ -73,6 +76,12 @@ let view = "home";
 let openSessionId;
 let calendarDate;
 let replayIndex = 0;
+let openAdviceId;
+function openAdvice(id) {
+  openAdviceId=id;
+  openSessionId=sourceSession(saved.state,feedbackById(saved.state,id)?.source)?.id;
+  go("advice");
+}
 let backupCandidate;
 let backupMode="replace";
 let resetStep = 0;
@@ -106,7 +115,7 @@ function localDate(date = new Date()) {
 
 let dirtyForm=null;
 function dirty() {
-  if(isBetterEdition() && ["builder","edit","coach"].includes(view)) {
+  if(isBetterEdition() && ["builder","edit","coach","advice"].includes(view)) {
     dirtyForm=view;
     if(!failedChanges.length) setStatus(t("Unsaved form","表单未保存"));
   }
@@ -136,9 +145,9 @@ function go(next, { preserveScroll = false } = {}) {
     historyOrigin={page:view,scroll:phoneContent.scrollTop,windowY:window.scrollY,sessionId:openSessionId,
       focusIndex:[...main.querySelectorAll("button")].indexOf(document.activeElement)};
   }
-  if (!["detail","edit","replay","coach"].includes(next)) historyOrigin=null;
+  if (!["detail","edit","replay","coach","advice"].includes(next)) historyOrigin=null;
   if (next !== "detail") completedSession = null;
-  if (!["detail","edit","replay","coach"].includes(next)) progressOrigin=null;
+  if (!["detail","edit","replay","coach","advice"].includes(next)) progressOrigin=null;
   if (next !== "settings") { backupMode="replace"; backupCandidate = null; resetStep = 0; }
   if (next !== "home") removePausedId = null;
   if (view === "builder" && next !== "builder") closeWorkoutEditor();
@@ -928,12 +937,14 @@ function historyDetail(state) {
         h("p",{},session.finishedAt),h("small",{},session.timeZone ?? t("Time zone unknown","时区未知")))),
     better && h("div",{className:"buttons"},
       button(t("Edit workout", "编辑训练记录"), () => go("edit")),
-      button(t("Plan next workout with LLM","用 LLM 规划下次训练"), () => go("coach"))),
+      button(t("Ask for advice","获取训练建议"), () => go("coach")),
+      requestsFor(state,session).length>0 && h("small",{"data-prepared-count":""},t("Prepared requests","准备好的请求")+" · "+requestsFor(state,session).length)),
+    better && adviceLinks(state,session,openAdvice),
     better && renderHistorySets(session),
-    isBetterEdition() && h("p",{className:"muted"},t("Copy for Claude and Share include full historical context, notes and pain reports. For a limited request, choose Plan next workout with LLM.",
-      "复制给 Claude 和分享会包含完整历史背景、备注和疼痛报告。如需限制分享范围，请选择“用 LLM 规划下次训练”。")),
+    isBetterEdition() && h("p",{className:"muted"},t("Copy for Claude and Share include full historical context, notes and pain reports. For a limited request, choose Ask for advice.",
+      "复制给 Claude 和分享会包含完整历史背景、备注和疼痛报告。如需限制分享范围，请选择“获取训练建议”。")),
     h("div", { className: "buttons" }, button(t("Copy for Claude", "复制给 Claude"), doCopy, "primary"),
-      button(t("Share", "分享"), event=>shareText(event.currentTarget,session,fallback)), !better && isBetterEdition() && button(t("Plan next workout with LLM","用 LLM 规划下次训练"), () => go("coach")),
+      button(t("Share", "分享"), event=>shareText(event.currentTarget,session,fallback)), !better && isBetterEdition() && button(t("Ask for advice","获取训练建议"), () => go("coach")),
       !better && button(t("Edit workout", "编辑训练记录"), () => go("edit")),
       !watchMode && button(t("Replay in gym", "在训练场回放"), () => { replayIndex = 0; go("replay"); })),
     h("details", {}, h("summary", {}, t("Workout file", "训练文件")),
@@ -1056,7 +1067,7 @@ function backupInspection(local, backup) {
     }},h("summary",{},summary),list);
     return details;
   });
-  const names = {gymInventory:t("gym and plate inventories","健身房及杠铃片清单"),settings:t("settings","设置"),baselineTests:t("baseline tests","基准测试"),independentTests:t("other tests","其它测试"),
+  const names = {coachFeedback:t("private replies","私人回复"),coachReviews:t("advice reviews","建议核对"),coachDecisions:t("advice decisions","建议决定"),coachRequests:t("private coaching requests","私人训练建议请求"),gymInventory:t("gym and plate inventories","健身房及杠铃片清单"),settings:t("settings","设置"),baselineTests:t("baseline tests","基准测试"),independentTests:t("other tests","其它测试"),
     painReports:t("pain reports","疼痛记录"),weekDecisions:t("weekly decisions","每周决定"),suggestionStates:t("suggestion decisions","建议处理记录"),
     variableHistory:t("variable history","参数历史"),anchorDate:t("cycle start date","周期开始日期"),nextSessionNumber:t("next session number","下次训练编号")};
   return h("section",{"data-backup-inspection":""},h("h3",{},t("Backup preview","备份预览")),
@@ -1065,6 +1076,9 @@ function backupInspection(local, backup) {
     legacyCopies>0 && h("p",{},t(`Legacy plan copies hidden from Home · ${legacyCopies}`,`首页隐藏的旧版计划副本 · ${legacyCopies} 个`)),
     h("p",{},t(`Sessions · ${backup.sessions.length} finished, ${backup.draft ? 1 : 0} in progress, ${backup.pausedDrafts?.length ?? 0} paused.`,
       `训练记录：已完成 ${backup.sessions.length} 次，进行中 ${backup.draft ? 1 : 0} 次，已暂停 ${backup.pausedDrafts?.length ?? 0} 次。`)),
+    (backup.coachFeedback || local.coachFeedback) && h("p",{"data-feedback-count":""},t("Private replies and decisions","私人回复和决定")+" · "+
+      [local,backup].map(s=>(s.coachFeedback?.filter(r=>r.parse!=="removed").length ?? 0)+" / "+(s.coachDecisions?.length ?? 0)).join(" → ")),
+    (backup.coachRequests || local.coachRequests) && h("p",{"data-request-count":""},t("Private requests on this device","本机私人请求")+" · "+(local.coachRequests?.length ?? 0)+" → "+(backup.coachRequests?.length ?? 0)),
     firstDate && h("p",{},t("Training dates","训练日期")+" · "+firstDate+(firstDate===lastDate ? "" : " – "+lastDate)),
     h("p",{},t("Full restore replaces all Tracker data on this device with this file.","完整恢复会将此设备上的全部训练数据替换为此文件中的内容。")),
     otherChanges.includes("painReports") && h("details",{"data-report-replacement":""},
@@ -1205,16 +1219,24 @@ function backupPanel() {
             go(saved.state.draft ? "workout" : "home");
           }), "danger")));
   }
+  const privateArchive=h("input",{type:"checkbox","data-private-archive":""});
   const archive = isBetterEdition() && button(t("Read offline","离线阅读"),async()=>{
+    const includeAdvice=privateArchive.checked;
     await saveQueue;
     if (failedChanges.length) {notice.textContent=t("Resolve the pending save before exporting.","请先解决待保存的问题，再导出。");return;}
     const current=await readState(db).catch(()=>null);
     if (!current) {notice.textContent=t("Saved records could not be read. Try again.","无法读取保存的训练记录，请重试。");return;}
-    downloadFile(new Blob([readableArchive(current.state)],{type:"text/html;charset=utf-8"}),"workout-archive-"+localDate()+".html");
+    if(includeAdvice && (!privateArchive.isConnected || !privateArchive.checked || current.version!==reviewedVersion)) {
+      notice.textContent=t("Data changed. Review the export again.","数据已更改。请重新核对导出。");return;
+    }
+    privateArchive.checked=false;
+    downloadFile(new Blob([readableArchive(current.state,activeLanguage(),{includeAdvice})],{type:"text/html;charset=utf-8"}),"workout-archive-"+localDate()+".html");
   });
   return h("div",{},h("section", { className: "card","data-backups":"" }, h("h2", {}, t("Backup", "备份")),
     better && h("p",{},t("Keep a private JSON file for restoring all saved data. Read offline downloads a private HTML archive of workouts for reading only.",
       "请妥善保管用于恢复全部已保存数据的 JSON 文件。离线阅读会下载仅供查看的私人 HTML 训练归档。")),
+    better && saved.state.coachFeedback?.some(row=>row.parse!=="removed") && h("label",{className:"checkbox-field"},privateArchive,
+      t("Include private replies and decision notes in this HTML file","在此次 HTML 文件中包含私人回复和决定备注")),
     h("div",{className:"buttons"},download,archive),
     better && h("div",{"data-import-mode":""},
       h("h3",{},t("From a JSON backup","从 JSON 备份导入")),
@@ -1395,11 +1417,22 @@ function show() {
     }),
     overview: () => sessionOverview(state.draft,{update:changeDraft,resume:() => go("workout"),finish:() => go("review"),
       pause:()=>pauseWorkout(state.draft.id),cancel:cancelWorkoutControls(state.draft)}),
-    coach: () => renderCoachHandoff(state,{save:(change,options)=>save(change,{...options,after:()=>{
+    advice:()=>renderAdvice(state,openAdviceId,{latest:()=>saved.state,back:()=>go(openSessionId?"detail":"history"),
+      save:(change,options)=>save(change,{...options,after:()=>{if(options?.refresh!==false) formCommitted();options?.after?.();}})}),
+    coach: () => {
+      let observed=saved.version;
+      return renderCoachHandoff(state,{formCommitted,openAdvice,latest:()=>saved.state,
+        commit:async change=>{
+          let ok=false;
+          await save(next=>{if(observed!==saved.version) throw new RangeError(t("Review this workout again.","请重新核对本次训练。"));change(next);},
+            {refresh:false,reconfirm:true,after:()=>{ok=true;observed=saved.version;}});
+          return ok;
+        },save:(change,options)=>save(change,{...options,after:()=>{
         formCommitted();options?.after?.();
       }}),back:() => go(openSessionId ? "detail" : "home"),
-      isCurrent: async () => state === saved.state && !unsettled() && (await readState(db))?.version === saved.version && !unsettled() && state === saved.state,
-      session:state.sessions.find(item => item.id === openSessionId)}),
+      isCurrent: async () => observed===saved.version && !unsettled() && (await readState(db))?.version === observed && !unsettled() && observed===saved.version,
+      session:state.sessions.find(item => item.id === openSessionId)});
+    },
     replay: () => renderGymReplay(state.sessions.find(s => s.id === openSessionId), replayIndex, {
       pose(station, options) { workoutPlace = station; workoutPose = options; },
       move(index) { replayIndex = index; show(); main.querySelector("[data-step-title]")?.focus({preventScroll:true}); },
@@ -1516,9 +1549,9 @@ function show() {
 }
 
 function canReload() {
-  if (["builder", "edit", "coach", "calendar"].includes(pocketedPage)) return false;
+  if (["builder", "edit", "coach", "advice", "calendar"].includes(pocketedPage)) return false;
   if (saved?.state.draft) return isBetterEdition() && view === "home";
-  return !["workout", "review", "edit", "builder", "coach", "calendar"].includes(view) && !backupCandidate;
+  return !["workout", "review", "edit", "builder", "coach", "advice", "calendar"].includes(view) && !backupCandidate;
 }
 
 function renderUpdate() {
@@ -1653,7 +1686,7 @@ try {
     phoneClose.focus({preventScroll:true});
   });
   phoneClose.addEventListener("click", () => confirmLeave(()=>{
-    pocketedPage = ["builder","edit","coach"].includes(view) ? "home" : view;
+    pocketedPage = ["builder","edit","coach","advice"].includes(view) ? "home" : view;
     if (view==="builder") closeWorkoutEditor();
     view = saved.state.draft ? "workout" : "lobby";
     show();
@@ -1661,7 +1694,7 @@ try {
   }));
   function markUnsaved(event) {
     if (event.target.matches("input[type=search], [readonly],.catalog-search *")) return;
-    if (view!=="coach" || event.target.id==="llm-reply") dirty();
+    if (view==="advice" ? event.target.hasAttribute("data-decision-note") : view!=="coach" || event.target.id==="llm-reply") dirty();
   }
   main.addEventListener("input",markUnsaved);
   main.addEventListener("change",markUnsaved);

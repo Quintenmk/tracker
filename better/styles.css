@@ -633,3 +633,68 @@ html[data-version="better"] .today, .today-list, .today-draft, .draft-details, .
 .entry-grid [data-entry-setting][hidden] { display:none; }
 .station-weight-editor [data-both-markings] { display:block; font-size:1.04rem; font-weight:700; font-variant-numeric:tabular-nums; }
 .station-weight-editor [data-both-markings]:empty { display:none; }
+
+html[data-version="better"] .reply-prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  line-height: 1.55;
+  margin: .75rem 0;
+}
+html[data-version="better"] [data-advice-link] + [data-advice-link],
+html[data-version="better"] [data-decision] { border-top: 1px solid var(--line); margin-top: 1rem; }
+html[data-version="better"] :is([data-saved-advice], .coach-handoff) { min-width: 0; overflow-wrap: anywhere; }
+html[data-version="better"] :is(.coach-handoff,[data-saved-advice]) select { max-width: 100%; }
+
+[data-option-review], [data-final-plan], [data-review-status], .review-evidence {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-evidence, [data-fork-row] {
+  border-top: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  margin-top: 1rem;
+  padding-top: .65rem;
+}
+.target-compare {
+  display: grid;
+  gap: .55rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+  line-height: 1.4;
+}
+.target-compare dd { margin: 0; }
+.target-compare dt { font-weight: 650; }
+.source-sets p { margin: .4rem 0; }
+[data-option-review] select, [data-incoming] select { max-width: 100%; min-width: 0; }
+[data-final-plan] ol { padding-inline-start: 1.6rem; }
+
+/* At large text sizes the save receipt and exit must both fit above the scroll area. */
+@media (max-width:740px), (pointer:coarse) and (max-height:600px) {
+  html:not([data-watch="true"]) body:is([data-surface="phone"], :not([data-surface])) {
+    .phone-chrome { height:clamp(60px,3.75rem,96px); padding-inline:8px; }
+    #gym-hud {
+      inset:env(safe-area-inset-top) calc(env(safe-area-inset-right) + 64px) auto calc(env(safe-area-inset-left) + 10px);
+      height:clamp(60px,3.75rem,96px); gap:6px;
+    }
+    #gym-hud .wordmark { container:wordmark / inline-size; min-width:48px; flex:1; gap:9px; }
+    #gym-hud .tracker-mark { flex:none; width:30px; height:26px; background-size:100% 19px,100% 6px; background-position:0 7px,0 0; }
+    #gym-hud .device-status:not(:has(.save-error button)) {
+      min-width:0; max-width:calc(100% - 54px); max-height:100%; overflow:auto;
+      padding:5px 8px; gap:3px; line-height:1.28; overflow-wrap:anywhere;
+    }
+    #gym-hud:has(.save-error) .wordmark { display:none; }
+    #gym-hud .device-status:has(.save-error):not(:has(button)) { max-width:100%; }
+    .phone-glass { container:phone-panel / inline-size; }
+  }
+  @container wordmark (width < calc(39px + 9.5em)) {
+    #brand-name { display:none; }
+  }
+  @container phone-panel (width < 17rem) {
+    #game-phone #navigation {
+      grid-auto-flow:row; grid-template-columns:repeat(6,minmax(0,1fr)); padding:3px;
+    }
+    #game-phone #navigation button { grid-column:span 2; padding:2px; min-height:48px; }
+    #game-phone #navigation button:nth-last-child(-n+2) {grid-column:span 3;}
+    #game-phone #navigation .nav-icon { display:none; }
+  }
+}

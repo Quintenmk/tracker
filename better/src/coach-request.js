@@ -1,3 +1,4 @@
+import {digest,requestRecord,saveRequest} from "./coach-binding.js";
 import { h } from "./dom.js";
 import { activeLanguage, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -6,9 +7,9 @@ import { formatCoachRequest } from "./coach-plan.js";
 import { newestFirst } from "./chronology.js";
 import { activeGymInventory } from "./gym-inventory.js";
 
-export function requestControls(state, {session,isCurrent,select}) {
+export function requestControls(state, {session,isCurrent,select,commit,preparedLink,canSelect}) {
   const records = state.sessions.filter(s => s.status === "finished").sort(newestFirst);
-  let selected = session ?? records[0], prepared = null, generation = 0, previewText = "";
+  let selected = session ?? records[0], prepared = null, generation = 0, previewText = "", binding=null, busy=false;
   const gym = activeGymInventory(state);
   const manual = h("div");
   const message = h("p",{role:"status",className:"muted"});
@@ -27,6 +28,7 @@ export function requestControls(state, {session,isCurrent,select}) {
   const title = row => row.snapshot.workout?.name ?? term(row.day);
   const sourceName = row => [row.trainingDate, "#"+row.number, title(row), sourceTime(row)].join(" · ");
   const picker = h("select",{id:"llm-session",onChange() {
+    if (!canSelect()) {picker.value=selected?.id ?? "";return;}
     selected = records.find(row => row.id === picker.value);
     context.value = "selected";
     select(selected);
@@ -45,10 +47,17 @@ export function requestControls(state, {session,isCurrent,select}) {
   const catalogue=h("select",{onChange:changed},
     ...(records.length ? [option("relevant",t("Exercises in included workouts","所选训练中的动作"))] : []),
     option("full",t("Full built-in catalogue","全部内置动作")));
-  const body=h("textarea",{readOnly:true,rows:9,"aria-label":t("Full request preview","完整请求预览")});
+  const body=h("textarea",{readOnly:true,rows:9,onCopy:event=>{
+    if (!binding || prepared?.text!==body.value) {
+      event.preventDefault();
+      message.textContent=t("Prepare the reviewed request before copying.","复制前请先准备核对过的请求。");
+    }
+  },"aria-label":t("Full request preview","完整请求预览")});
   const preview=h("details",{onToggle() {
     prepared=preview.open ? Object.freeze({text:previewText,generation}) : null;
   }},h("summary",{},t("Preview what will be shared","预览将分享的内容")),body);
+  const prepare=h("button",{type:"button",className:"full primary","data-prepare-request":"",onClick:prepareRequest},
+    t("Prepare request","准备请求"));
   const copy=h("button",{type:"button",onClick:()=>exportRequest(false)},t("Copy for LLM","复制给 LLM"));
   const share=h("button",{type:"button",onClick:()=>exportRequest(true)},t("Share with LLM","分享给 LLM"));
 
@@ -80,14 +89,16 @@ export function requestControls(state, {session,isCurrent,select}) {
   }
   function changed() {
     generation++;
-    prepared=null;
+    prepared=binding=null;
     manual.replaceChildren();
     message.textContent="";
     const sessions=coachSessions(state,selected,context.value);
     const opts=options();
     const available=coachCatalogue(state,sessions,opts);
     const text=requestText();
-    copy.disabled=share.disabled=!available.length;
+    copy.disabled=share.disabled=true;
+    prepare.disabled=busy || !available.length;
+    prepare.hidden=false;
     previewText=available.length ? text : "";
     body.value=previewText;
     if (!available.length) message.textContent=t("No matching exercises. Choose the full catalogue, review custom names or turn off the gym filter.",
@@ -116,10 +127,43 @@ export function requestControls(state, {session,isCurrent,select}) {
     area.focus();
     area.select();
   }
-  async function exportRequest(shareText) {
-    if (!duration.reportValidity() || copy.disabled) return;
+  async function prepareRequest() {
+    if (busy || !duration.reportValidity() || prepare.disabled) return;
     if (!preview.open || !prepared || prepared.text!==requestText()) {
       changed();
+      preview.open=true;
+      body.focus();
+      message.textContent=t("Check the full text, then prepare the request.","核对完整内容后再准备请求。");
+      return;
+    }
+    const reviewed=prepared;
+    busy=prepare.disabled=true;
+    try {
+      if (!await isCurrent()) throw new Error("changed");
+      const hash=await digest(reviewed.text);
+      if (reviewed!==prepared || generation!==reviewed.generation || !preview.isConnected || body.value!==reviewed.text ||
+          reviewed.text!==requestText()) throw new Error("changed");
+      const record=requestRecord(state,selected,activeLanguage(),context.value,options(),hash);
+      const committed=await commit(next=>{
+        if (!preview.isConnected || reviewed.generation!==generation || reviewed.text!==requestText())
+          throw new RangeError(t("Review this request again.","请重新核对请求。"));
+        saveRequest(next,record);
+      });
+      if (!committed || !preview.isConnected || reviewed!==prepared || generation!==reviewed.generation) throw new Error("changed");
+      binding=record;
+      prepare.hidden=true;
+      copy.disabled=share.disabled=false;
+      preparedLink(record);
+      message.textContent=t("Prepared on this device. Choose Copy or Share.","已在本机准备好。请选择复制或分享。")+" · "+record.id;
+      copy.focus();
+    } catch {
+      message.textContent=t("The review changed or could not be verified. Reopen this workout and preview again.",
+        "内容已更改或无法验证。请重新打开训练并再次预览。");
+    } finally {busy=false;prepare.disabled=!previewText;}
+  }
+  async function exportRequest(shareText) {
+    if (!duration.reportValidity() || copy.disabled || !binding) return;
+    if (!preview.open || !prepared || prepared.text!==requestText() || body.value!==prepared.text) {
       preview.open=true;
       body.focus();
       message.textContent=t("Check the full text, then choose Copy or Share.","请先核对完整内容，再选择复制或分享。");
@@ -129,7 +173,8 @@ export function requestControls(state, {session,isCurrent,select}) {
     let current=false;
     try { current=await isCurrent(); } catch { /* Leave the reviewed text on screen. */ }
     if (!current || !preview.isConnected || reviewed!==prepared || reviewed.generation!==generation || reviewed.text!==requestText()) {
-      prepared=null;
+      prepared=binding=null;
+      copy.disabled=share.disabled=true;prepare.hidden=false;
       manual.replaceChildren();
       message.textContent=t("The review changed or could not be verified. Reopen this workout and preview again.",
         "内容已更改或无法验证。请重新打开训练并再次预览。");
@@ -160,5 +205,7 @@ export function requestControls(state, {session,isCurrent,select}) {
     records.length>0 && h("details",{"data-sensitive":""},h("summary",{},t("Optional personal details","可选个人信息")),
       h("p",{className:"muted"},t("These choices apply to all listed sessions. Free text can mention other dates or personal information.",
         "这些选项适用于列出的全部训练。自由文本可能提及其他日期或个人信息。")),extras),
+    h("p",{className:"hint"},t("Preparing saves a private reference, choices and constraints here. Copy into your chat app, then paste its reply here.",
+      "准备请求会在本机保存私人索引、选择和条件。复制到聊天应用，再将回复粘贴到这里。")),prepare,
     message,h("div",{className:"buttons"},copy,share),manual);
 }

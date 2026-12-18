@@ -43,7 +43,7 @@ export function compareCoachTargets(session, items, catalogue) {
       }
       let reusable = !restRange && (keys[0] !== "restS" || Number.isFinite(baseline.restS));
       if (reusable) {
-        try { validateWorkoutItems([previous],[entry]); }
+        try { validateWorkoutItems([{...previous,id:"item-preview"}],[entry]); }
         catch { reusable = false; }
       }
       changes.push({keys,reusable});
@@ -106,16 +106,40 @@ export function formatCoachRequest(state, session, language = activeLanguage(), 
   return guide.filter(Boolean).join("\n");
 }
 
-function readCoachReply(text,language) {
+// JSON.parse keeps only the last copy of a key. Walk string tokens first,
+// keeping a separate key set for every object and comparing decoded names.
+function checkKeys(json,fail) {
+  const stack=[];
+  for(const token of json.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
+    const raw=token[0];
+    if(raw==="{" || raw==="[") {
+      if(stack.length>=10) fail("The reply is nested too deeply. Use the supported workout format.","回复嵌套过深。请使用支持的训练格式。");
+      stack.push(raw==="{"?new Set():null);
+    } else if(raw==="}" || raw==="]") stack.pop();
+    else if(stack.at(-1)) {
+      let i=token.index+raw.length;
+      while(i<json.length && /\s/.test(json[i])) i++;
+      if(json[i]!==":") continue;
+      const key=JSON.parse(raw);
+      if(["__proto__","prototype","constructor"].includes(key) || stack.at(-1).has(key))
+        fail("Remove duplicate or unsupported keys and paste the reply again.","请移除重复或不支持的字段，再次粘贴回复。");
+      stack.at(-1).add(key);
+    }
+  }
+}
+
+export function readCoachReply(text,language) {
   const fail = (en, zh) => { throw new RangeError(t(en, zh, language)); };
   if (typeof text !== "string" || !text.trim() || text.length > 200000) {
     fail("Paste a reply with one workout proposal (up to 200,000 characters).", "请粘贴含一个训练提案的回复（最多 200,000 个字符）。");
   }
   const blocks = [...text.matchAll(/^`{3}(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)^`{3}[^\S\r\n]*$/gim)];
-  if (blocks.length > 1) fail("Paste one workout proposal at a time.", "每次请粘贴一个训练提案。");
+  if (blocks.length > 1 || blocks.length===1 && /\{\s*(?:"|\})|\[\s*(?:\{|\])|^\s*`{3}/m.test(text.replace(blocks[0][0],""))) fail("Paste one workout proposal at a time.", "每次请粘贴一个训练提案。");
   let proposal;
-  try { proposal = JSON.parse((blocks[0]?.[1] ?? text).trim()); }
+  const json=(blocks[0]?.[1] ?? text).trim();
+  try { proposal = JSON.parse(json); }
   catch { fail("Could not read the proposal. Paste its JSON or the reply containing the json block.", "无法读取提案。请粘贴 JSON 或含有 json 代码块的回复。"); }
+  checkKeys(json,fail);
   return proposal;
 }
 
@@ -133,7 +157,7 @@ export function parseCoachChoices(text,state,language=activeLanguage()) {
   return plans;
 }
 
-function validateCoachProposal(proposal,state,language) {
+export function validateCoachProposal(proposal,state,language) {
   const fail = (en, zh) => { throw new RangeError(t(en, zh, language)); };
   if (!exactFields(proposal, ["format", "name", "items"]) || proposal.format !== format ||
       typeof proposal.name !== "string" || !proposal.name.trim() || proposal.name.trim().length > 80 ||
@@ -164,11 +188,17 @@ function validateCoachProposal(proposal,state,language) {
           `第 ${n} 项的 targetLoad 需要 value、unit（${units.join(" / ")}）和 basis "${entry.load[1]}"。未知重量可省略 targetLoad。`);
       }
     }
-    if ((entry.repsMin == null ? "repsMin" in item || "repsMax" in item : item.repsMin == null || item.repsMax == null) ||
+    if (!Number.isInteger(item.sets) || !Number.isInteger(item.restS) ||
+        (entry.repsMin == null ? "repsMin" in item || "repsMax" in item : item.repsMin == null || item.repsMax == null) ||
         ["durationS", "distanceM", "inclinePct"].some(key => key in item && (!metricAllowed(entry, key) || item[key] == null))) {
       fail("Check the reps, unit and activity targets in item " + n + ".", "请检查第 " + n + " 项的次数、单位和活动目标。");
     }
-    try { return validateWorkoutItems([item], catalogue, {generateIds: true})[0]; }
+    try {
+      // Only a committed plan gets new local identities. Parsing and rechecking
+      // private text must give the same targets after every restore.
+      const [{id,...values}]=validateWorkoutItems([{...item,id:"item-preview-"+n}],catalogue);
+      return values;
+    }
     catch { fail("Check the numeric targets and load basis in item " + n + ".", "请检查第 " + n + " 项的目标数值和重量基准。"); }
   });
   return {name: proposal.name.trim(), items};

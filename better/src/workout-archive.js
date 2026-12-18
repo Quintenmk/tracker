@@ -1,3 +1,4 @@
+import {decisionsFor,feedbackFor} from "./coach-feedback.js";
 import { formatHistory } from "./format.js";
 import { activeLanguage, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -20,7 +21,7 @@ function historyMarkup(text) {
   }).join("\n");
 }
 
-export function readableArchive(state,language=activeLanguage()) {
+export function readableArchive(state,language=activeLanguage(),{includeAdvice=false}={}) {
   const tr=(en,zh)=>t(en,zh,language);
   const entries=[
     ...state.sessions.map(record=>({record,status:tr("Finished","已完成")})),
@@ -50,9 +51,12 @@ export function readableArchive(state,language=activeLanguage()) {
       return "<details><summary>"+escape(tr("Revision","修订版")+" "+edit.revision+" · "+(edit.editedAt ?? edit.at))+
         "</summary>"+(edit.reason ? "<p>"+escape(edit.reason)+"</p>" : "")+"<ul>"+changes+"</ul></details>";
     }).join("");
+    const advice=includeAdvice && record.status==="finished" ? feedbackFor(state,record).map(row=>
+      "<section><h3>"+tr("Private advice","私人建议")+" · "+escape(row.receivedAt.slice(0,10))+" · r"+row.source.revision+
+        "</h3><p>"+escape(row.original)+"</p>"+decisionsFor(state,row.id).map(d=>"<p>"+escape(d.at+" · "+d.outcome+(d.note?" · "+d.note:""))+"</p>").join("")+"</section>").join("") : "";
     return '<article id="workout-'+i+'"><h2>'+label(entry)+"</h2>"+historyMarkup(formatHistory(record,language,{actions:false}))+
       (audit ? "<h3>"+tr("Correction history","修改历史")+"</h3>"+audit : "")+
-      '<a href="#contents">'+tr("Workout index","训练目录")+"</a></article>";
+      advice+'<a href="#contents">'+tr("Workout index","训练目录")+"</a></article>";
   });
   return '<!doctype html><html lang="'+(language==="zh-CN"?"zh-CN":"en")+'"><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'+
