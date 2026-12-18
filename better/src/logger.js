@@ -4,7 +4,7 @@ import { requireClear, pendingSets } from "./pending-sets.js";
 import { renderChestStation } from "./chest-station.js";
 import { liveExerciseId, liveKind, liveNumber, liveResultDiffers, priorEquipmentChoice, reconcileEditedEquipment } from "./live-effort.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
-import { canSwapRemaining, effectiveExercise, setSessionTarget, swapRemaining, validVariation, variationPlan } from "./exercise-swaps.js";
+import { canSwapRemaining, effectiveExercise, setSessionTarget, swapRemaining, canUndoSwap, previewSwap, undoSwap } from "./exercise-swaps.js";
 import { rankedAlternatives } from "./muscle-profiles.js";
 import { floorAlternatives, floorSwapDescription } from "./similar-workouts.js";
 import { renderLiveStation } from "./live-station.js";
@@ -613,6 +613,12 @@ function storeSet(session, exercise, set, values) {
   const entry = {
     ...values, plannedSetId: set.id, ordinal: set.ordinal
   };
+  if(exercise.plannedName && (!entry.exercise || entry.exercise===exercise.name)) {
+    entry.exercise=exercise.name;
+    entry.actualCatalogId=exercise.catalogId;
+    entry.equipment=exercise.equipment;
+    if(entry.status==="completed") entry.status="modified";
+  }
   const prior = actual.sets.find(item => item.plannedSetId === set.id);
   if (exercise.kind === "hold") {
     const formChanged = !prior || prior.status !== entry.status || prior.holdS !== entry.holdS ||
@@ -712,12 +718,13 @@ export function editSet(session, exercise, set, transform) {
   const record = transform({
     exercise: exercise.name, equipment: exercise.equipment, ...structuredClone(prior), method: "entered", ...(reason ? { reason } : {})
   });
+  if (session.cursor?.manualChange===set.id) record.userModified=true;
   reconcileEditedEquipment(current,record);
   if (isMeasuredBlock(exercise)) {
     const hasResult = blockFields(exercise, record).some(({ key }) => record[key] != null) ||
       record.valid != null || Boolean(record.venue || record.reason);
     if (!current && !hasResult) return;
-    storeSet(session, exercise, set, { ...record, status: record.stoppedEarly || blockResultDiffers(exercise, record) ? "modified" : "completed" });
+    storeSet(session, exercise, set, { ...record, status: record.userModified || record.stoppedEarly || blockResultDiffers(exercise, record) ? "modified" : "completed" });
     return;
   }
   const loadChanged = (value, target) => value != null && target != null && value !== target;
@@ -1117,7 +1124,7 @@ function renderSimpleExercise(session, actions, exercise, activeIndex) {
   const index = Math.min(activeIndex, exercise.sets.length - 1);
   const compact = !!actions.compact;
   const indexes = compact ? [index] : exercise.sets.map((_, slot) => slot);
-  const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
+  const next = session.snapshot.exercises[session.snapshot.exercises.findIndex(item=>item.id===exercise.id) + 1];
   const visit = position => actions.update(draft => { draft.cursor.setIndex = position; });
   const moveOn = () => actions.update(draft => { draft.cursor = openExercise(draft, next); });
   const instruction = exercise.instruction ?? exerciseInstruction(exercise.catalogId ?? exercise.id, exercise.name);
@@ -1131,7 +1138,10 @@ function renderSimpleExercise(session, actions, exercise, activeIndex) {
   return h("section", { className: compact ? "simple-exercise compact-exercise" : "simple-exercise" },
     h("h2", {}, exerciseName(exercise)),
     h("p", { className: "muted" }, target(false)),
-    h("div", { className: "set-entry-list" }, indexes.map(slot => simpleSetRow(session, actions, exercise, slot))),
+    h("div", { className: "set-entry-list" }, indexes.map(slot => {
+      const original=session.snapshot.exercises.find(item=>item.id===exercise.id);
+      return simpleSetRow(session,actions,effectiveExercise(session,original,original.sets[slot].id),slot);
+    })),
     compact ? h("div", { className: "compact-set-actions button-row" },
       button(t("Previous set", "上一组"), () => visit(index - 1), { disabled: index === 0 }),
       index + 1 < exercise.sets.length ? button(t("Next set", "下一组"), () => visit(index + 1), { className: "button-primary" }) :
@@ -1159,7 +1169,7 @@ function renderExercise(session, actions, exercise, index) {
     if (index + 1 < exercise.sets.length) draft.cursor.setIndex = index + 1;
   };
   const end = index === exercise.sets.length - 1;
-  const next = session.snapshot.exercises[session.snapshot.exercises.indexOf(exercise) + 1];
+  const next = session.snapshot.exercises[session.snapshot.exercises.findIndex(item=>item.id===exercise.id) + 1];
   const targetNumber = exercise.target?.value != null ? exercise.target.value + " " + term(exercise.target.unit) :
     exerciseReps(exercise) == null ? null : exerciseReps(exercise) + " " + term("reps");
   const variantName = actual.exercise ?? exercise.name;
@@ -1302,7 +1312,8 @@ export function renderLogger(session, actions) {
     setTargetWeight:(exerciseId,setId,value,unit,basis) => actions.update(draft => setSessionTarget(draft,exerciseId,setId,
       {target:value == null ? null : {value,unit,basis}})),
     previousExercise:actions.lookupHistory?.(liveExerciseId(exercise)),
-    swapRemaining:canSwapRemaining(session,planned) ? id => actions.update(draft => swapRemaining(draft,planned.id,id)) : null};
+    previewSwap:id=>previewSwap(session,planned.id,id),
+    swapRemaining:canSwapRemaining(session,planned) ? (id,key) => actions.update(draft => swapRemaining(draft,planned.id,id,key)) : null};
   const sessionActions = () => h("div", {className:"workout-session-actions"},
     actions.pause && button(t("Pause workout","暂停训练"),actions.pause),
     button(t("Stop workout","停止训练"),actions.finish));
@@ -1374,21 +1385,39 @@ export function renderLogger(session, actions) {
     const choose = (item, title = item.name) => button(title, item.go, {className: "floor-choice", "aria-label": title});
     const similar = item => {
       if (!better || !item.original || !item.nextPlan || !canSwapRemaining(session,item.original)) return null;
-      const originalId = liveExerciseId(item.original);
-      const candidates = rankedAlternatives(liveExerciseId(item.nextPlan)).filter(({id}) =>
-        id === originalId || validVariation(item.original,id));
+      const candidates = rankedAlternatives(liveExerciseId(item.nextPlan)).flatMap(match=>{
+        const preview=previewSwap(session,item.id,match.id);
+        return preview ? [{...match,preview}] : [];
+      });
       if (!candidates.length) return null;
       return floorAlternatives(candidates,actions.gymInventory,match => {
           const id = match.id;
-          const replacement = variationPlan(item.original,id);
+          const replacement = match.preview.rows[0].next;
           const name = exerciseName(replacement);
           const descriptionId = "swap-" + item.id + "-" + id;
           return h("button",{type:"button",className:"floor-choice","aria-label":name,"aria-describedby":descriptionId,
             onClick:() => actions.update(draft => {
-              if (swapRemaining(draft,item.id,id)) draft.cursor = null;
-            })},h("strong",{},name),floorSwapDescription(match, descriptionId, replacement.target?.basis));
+              if (swapRemaining(draft,item.id,id,match.preview.key)) draft.cursor = null;
+            })},h("strong",{},name),floorSwapDescription(match, descriptionId, replacement.target?.basis,match.preview));
         });
     };
+    function otherChoices(item) {
+      if(!better || !item.original || !item.nextPlan || !canSwapRemaining(session,item.original)) return null;
+      const slot=item.original.sets.find(set=>!actualSet(session,item.original,set));
+      const position={view:"exercise",exerciseId:item.id,setIndex:item.original.sets.indexOf(slot)};
+      const label=effortName(item.nextPlan,slot.ordinal);
+      return h("details",{className:"floor-other"},h("summary",{},t("Other options","其他选项")),
+        others.length && item===next ? button(t("Do another planned exercise first","先做其他计划动作"),()=>{
+          const list=document.querySelector("[data-gym-floor] .floor-list");
+          if(list) {list.open=true;list.scrollIntoView({block:"nearest"});list.querySelector("button")?.focus();}
+        }) : null,
+        button(t("Enter a modified result","手动记录变更结果"),()=>open({...position,manual:true,manualChange:slot.id})),
+        button(t("Skip ","跳过")+label,()=>actions.update(draft=>{
+          const plan=draft.snapshot.exercises.find(p=>p.id===item.id);
+          if(!canSwapRemaining(draft,plan) || actualSet(draft,plan,slot)) return;
+          skipSet(draft,effectiveExercise(draft,plan,slot.id),slot);
+        })));
+    }
     const shared = h("div", {className: "floor-shared", hidden: true});
     const roomIds = new Set(destinations.map(item => item.place.room));
     const initialPlace = (next ?? destinations[0])?.place;
@@ -1408,15 +1437,19 @@ export function renderLogger(session, actions) {
       h("div", {className: "floor-heading"},
         h("span", {className: "floor-session"}, t(`Session #${session.number}`, `第 ${session.number} 次训练`)),
         h("h1", {}, session.snapshot.workout?.name ?? term(session.day))),
+      better && canUndoSwap(session) && button(t("Undo swap","撤销替换"),()=>{
+        const key=JSON.stringify(session.ui.swapUndo);
+        actions.update(draft=>{if(JSON.stringify(draft.ui?.swapUndo)===key) undoSwap(draft);});
+      },{"data-undo-swap":""}),
       next && h("div", {className: "floor-next"},
-        h("small", {}, t("Up next", "下一个动作") + " · " + t(next.place.name, next.place.zh)), choose(next),similar(next)),
+        h("small", {}, t("Up next", "下一个动作") + " · " + t(next.place.name, next.place.zh)), choose(next),similar(next),otherChoices(next)),
       shared,
       others.length > 0 && h("details", {className: "floor-list"}, h("summary", {}, t("Workout exercises", "训练动作")),
         roomIds.size > 1 && h("label", {className: "field"}, t("View workout area", "查看训练所在区域"),
           h("select", {onChange: event => { shared.hidden = true; actions.lookAtRoom(event.target.value); }},
             GYM_ROOMS.filter(room => roomIds.has(room.id)).map(room =>
               h("option", {value: room.id, selected: room.id === initialPlace?.room}, t(room.name, room.zh))))),
-        others.map(item => [choose(item),similar(item)])),
+        others.map(item => [choose(item),similar(item),otherChoices(item)])),
       !session.snapshot.workout && button(t("Log additional tests", "记录其他测试"), () => open({view: "tests"})),
       timer.mount,
       better ? button(t("Workout overview","训练概览"),actions.phoneOverview) : sessionActions());
@@ -1441,9 +1474,10 @@ export function renderLogger(session, actions) {
       inclinePct:liveNumber(here?.fields.inclinePct,false,true) ?? result?.inclinePct
     });
   }
-  const live = exercise && liveKind(exercise) && (!actions.compact && !cursor.manual || working || exercise.plannedName);
+  const live = exercise && liveKind(exercise) && (!actions.compact && !cursor.manual || working);
   const choiceClass = actions.compact ? "compact-choice" : "card";
   return h("div", { className: actions.compact ? "logger-stack logger-compact" : "logger-stack" },
+    cursor?.manualChange===currentSet?.id && currentSet && h("p",{className:"hint"},t("Your entry for this set will be marked modified.","此组的输入将标为已调整。")),
     !overview && button(better ? t("Gym floor","训练场") : t("Workout overview", "训练概览"), () => open(null)),
     station && cursor.manual && button(t("Back to chest press station", "返回推胸训练区"),
       () => open(openExercise(session, exercise))),
@@ -1453,7 +1487,7 @@ export function renderLogger(session, actions) {
       resume:resumeEffort,
       next:index => open(index < 0 ? null : {...cursor,setIndex:index}),
       manual:hasDraft ? actions.finish : () => switchEntry({...cursor,manual:true})
-    }) : exercise && (simpleExercise(exercise) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
+    }) : exercise && (simpleExercise(exercise) && !exercise.plannedName && !planned.sets.some(slot=>session.ui?.setVariations?.[slot.id]) ? renderSimpleExercise : renderExercise)(session, actions, exercise, cursor.setIndex ?? 0),
     exercise && !station && cursor.manual && !actions.compact && button(t("Back to live station","返回实时训练区"), () => open(openExercise(session, exercise))),
     exercise && !exercise.plannedName && isChestPress(exercise) && cursor.equipmentConsole && (!here || here.phase === "ready") && !result &&
       button(t("Use Versa chest press","使用 Versa 推胸机"),hasDraft ? actions.finish : () => actions.update(draft => {

@@ -1,3 +1,4 @@
+import { classifyResult, comparisonText, excluded, recordedWork } from "./result-quality.js";
 import { h } from "./dom.js";
 import { compareSessions } from "./chronology.js";
 import { isBetterEdition, t } from "./i18n.js";
@@ -90,7 +91,36 @@ function metricsFor(exercise, sets) {
   return { metrics, issue: incomplete ? "Some measurements not recorded" : null };
 }
 
-function exerciseObservation(session, exercise, entry) {
+function measuredObservation(row,exercise,sets,incomplete) {
+  const groups=new Map();
+  row.attempts=sets.map(set=>{
+    const quality=classifyResult(exercise,set);
+    if (quality.eligible) {
+      const group=groups.get(quality.protocol) ?? [];
+      group.push(set);
+      groups.set(quality.protocol,group);
+    }
+    return {set,quality};
+  });
+  const result=[];
+  for (const [protocol,attempts] of groups) {
+    const {metrics}=metricsFor(exercise,attempts);
+    for (const metric of metrics) {
+      const key={"s":"elapsedS","m":"distanceM","cm":"distanceCm","km/h":"speedKmh","reps":"strictReps"}[metric.unit];
+      const ties=attempts.filter(set=>set[key]===metric.value).map(set=>set.ordinal);
+      const first=attempts[0];
+      const context=[first.distanceM && first.distanceM+" m",first.venue && term(first.venue),
+        first.inclinePct!=null && first.inclinePct+"%"].filter(Boolean).join(" · ");
+      result.push({...metric,protocol,context,ties});
+    }
+  }
+  row.metrics=result;
+  if (incomplete) row.issue=sets.length ? "Partial or skipped set entries" : "No completed sets recorded";
+  else if (row.attempts.some(row=>!row.quality.eligible)) row.issue="Some attempts excluded";
+  return row;
+}
+
+function exerciseObservation(session, exercise, entry, compareLoad) {
   const sets = entry?.sets ?? [];
   const planned = exercise.sets ?? [];
   const performed = sets.filter(closed);
@@ -103,15 +133,38 @@ function exerciseObservation(session, exercise, entry) {
   const incomplete = missing || sets.length !== performed.length || performed.length === 0 ||
     performed.some(set => set.stoppedEarly);
   const row = { name, date: session.trainingDate, number: session.number, sessionId:session.id, exerciseId:exercise.id, metrics: [] };
+  if (["cardio","fitness-test"].includes(exercise.kind)) return measuredObservation(row,exercise,sets,incomplete);
+  const movement=variationPlan(exercise,performed[0]?.actualCatalogId);
+  row.attempts=sets.map(set=>({set,quality:(set.load || set.equipmentSelection || set.chestPin || set.sides || set.assistanceKg!=null)
+    ? compareLoad(exercise,set) : classifyResult(variationPlan(exercise,set.actualCatalogId),set)}));
   if (labels.size > 1) return { ...row, issue: "Different exercise variations in the session" };
   if (incomplete) {
     return { ...row, issue: performed.length ? "Partial or skipped set entries" : "No completed sets recorded" };
   }
-  const machines = new Set(performed.map(set => set.equipmentModel ??
+  const machines = new Set(performed.map((set,index) => row.attempts[index].quality.model ?? set.equipmentModel ??
     (set.chestPin && equipmentProfile("chest-press","chest-press",set.chestPin.profileId)?.model) ?? null));
   if (machines.size > 1) return {...row, issue:"Different equipment models in the session"};
   row.machine = machines.values().next().value;
-  return { ...row, ...metricsFor(variationPlan(exercise,performed[0]?.actualCatalogId), performed) };
+  const summary=metricsFor(movement,performed);
+  if (row.attempts.some(({quality})=>["invalid","interrupted"].includes(quality.kind)))
+    return {...row,issue:"Some attempts excluded"};
+  const charts=summary.metrics.filter(metric=>!["kg","lb"].includes(metric.unit));
+  if (summary.metrics.length) {
+    const best=new Map();
+    for (const {quality,set} of row.attempts) {
+      for (const {load,reps,side} of quality.efforts ?? []) {
+        const {unit,basis,value}=load;
+        const protocol=JSON.stringify([quality.movement.key ?? quality.movement.id,side,reps,unit,basis,quality.model]);
+        const label=side ? (side==="left" ? "Left top-set load" : "Right top-set load") : "Top-set load";
+        const context=t(reps+" reps",reps+" 次");
+        const current=best.get(protocol);
+        if (!current || value>current.value) best.set(protocol,{label,context,protocol,unit,basis,value,ties:[set.ordinal]});
+        else if (value===current.value) current.ties.push(set.ordinal);
+      }
+    }
+    charts.unshift(...best.values());
+  }
+  return {...row,...summary,charts};
 }
 
 function intervalSpeed(session) {
@@ -150,6 +203,7 @@ function consistencySummary(sessions, anchor, today) {
 export function summarizeProgress(state, today = localDate()) {
   const sessions = (state.sessions ?? []).filter(session => session.status === "finished" && session.trainingDate <= today)
     .sort(compareSessions);
+  const compareLoad=loadClassifier(state);
   const exercises = new Map();
   const runs = [];
   for (const session of sessions) {
@@ -160,7 +214,7 @@ export function summarizeProgress(state, today = localDate()) {
     if (session.snapshot.run.mode !== "none") runs.push({ date, number, target: measured(target) ? target : null, actual });
     const entries = new Map(session.actual.exercises.map(entry => [entry.exerciseId, entry]));
     for (const [index,plan] of session.snapshot.exercises.entries()) {
-      const row = exerciseObservation(session, plan, entries.get(plan.id));
+      const row = exerciseObservation(session, plan, entries.get(plan.id),compareLoad);
       row.position = index + 1;
       const series = exercises.get(row.name) ?? [];
       series.push(row);
@@ -170,9 +224,17 @@ export function summarizeProgress(state, today = localDate()) {
   return {
     exercises: [...exercises].map(([name, rows]) => ({ name, rows })).sort((a, b) => a.name.localeCompare(b.name)),
     runs,
-    tests: listTestResults(state).filter(result => result.date <= today),
+    tests: listTestResults(state,null,true).filter(result => result.date <= today),
+    activity: activityCounts(state,sessions),
     consistency: consistencySummary(sessions, state.anchorDate ?? sessions[0]?.trainingDate, today),
   };
+}
+
+function activityCounts(state,sessions) {
+  const byTransfer=new Set(sessions.map(s=>s.transferId).filter(Boolean));
+  const worked=sessions.filter(recordedWork);
+  return {linked:(state.calendarSlots ?? []).filter(slot=>byTransfer.has(slot.sessionTransferId)).length,
+    trainingDates:new Set(sessions.map(s=>s.trainingDate)).size,withWork:worked.length,empty:sessions.length-worked.length};
 }
 
 const svgNamespace = "http://www.w3.org/2000/svg";
@@ -222,7 +284,8 @@ function chart(title, unit, basis, rows, machine, openSession) {
       const right = index === plotted.length-1 ? width : (x(index) + x(index+1)) / 2;
       const target = shape("rect",{x:left,y:0,width:right-left,height,fill:"transparent",tabindex:0,role:"button",
         "aria-label":point.sourceLabel + " · " + formatValue(point.value,unit,basis)});
-      const open = () => openSession(point.sessionId,point.exerciseId);
+      target.setAttribute("data-progress-link",JSON.stringify(["chart",title,point.sessionId,point.exerciseId,point.ordinal,point.protocol]));
+      const open = () => openSession(point.sessionId,point.exerciseId,point.ordinal,target);
       target.addEventListener("click",open);
       target.addEventListener("keydown",event => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -247,6 +310,17 @@ function dataTable(caption, headings, rows) {
           index === 0 ? h("th", { scope: "row" }, value) : h("td", {}, value))))))));
 }
 
+function rawAttempt(row,set,quality,openSession) {
+  const label=[t("Set "+set.ordinal,"第 "+set.ordinal+" 组"),set.distanceM!=null ? set.distanceM+" m" :
+    set.elapsedS!=null ? t("Distance unknown","距离未记录") : null,
+    set.elapsedS!=null && set.elapsedS+" s",set.distanceCm!=null && set.distanceCm+" cm",
+    set.strictReps!=null && t(set.strictReps+" reps",set.strictReps+" 次"),
+    set.load?.value!=null && formatValue(set.load.value,set.load.unit,set.load.basis),comparisonText(quality)].filter(Boolean).join(" · ");
+  if (!openSession) return h("div",{},label);
+  return h("button",{type:"button","data-progress-link":JSON.stringify(["raw",row.sessionId,row.exerciseId,set.ordinal]),
+    onClick:e=>openSession(row.sessionId,row.exerciseId,set.ordinal,e.currentTarget)},label);
+}
+
 function exerciseCharts({ name, rows }, openSession) {
   const seriesByMetric = new Map();
   const rowsPerSession = new Map();
@@ -254,11 +328,15 @@ function exerciseCharts({ name, rows }, openSession) {
   const sourceLabel = row => [t("View sets","查看各组"),row.date,"#"+row.number,
     rowsPerSession.get(row.sessionId)>1 && t("Exercise "+row.position,"第 "+row.position+" 个动作")].filter(Boolean).join(" · ");
   for (const row of rows) {
-    const { metrics, date, machine, sessionId, exerciseId } = row;
-    for (const { label, unit, basis, value } of metrics) {
-      const key = JSON.stringify([label,unit,basis,machine]);
-      const series = seriesByMetric.get(key) ?? { label, unit, basis, machine, points: [] };
-      series.points.push({date,value,sessionId,exerciseId,sourceLabel:sourceLabel(row)});
+    const {date, machine, sessionId, exerciseId} = row;
+    for (const metric of row.charts ?? row.metrics) {
+      const {label,unit,basis,value,protocol,context,ties}=metric;
+      const key = JSON.stringify([label,unit,basis,machine,protocol]);
+      const series = seriesByMetric.get(key) ?? { label, unit, basis, machine:[machine,context].filter(Boolean).join(" · "), points: [] };
+      for (const ordinal of ties ?? [undefined]) {
+        const link=[sourceLabel(row),ordinal && t("Set "+ordinal,"第 "+ordinal+" 组")].filter(Boolean).join(" · ");
+        series.points.push({date,value,sessionId,exerciseId,ordinal,protocol,sourceLabel:link});
+      }
       seriesByMetric.set(key, series);
     }
   }
@@ -267,10 +345,13 @@ function exerciseCharts({ name, rows }, openSession) {
     [...seriesByMetric.values()].map(({ label, unit, basis, points, machine }) =>
       chart(label, unit, basis, points, machine, openSession)),
     dataTable(term(name), [term("Workout"), t("Recorded values", "记录值")], rows.map(row => [
-      openSession ? h("button",{type:"button",onClick:()=>openSession(row.sessionId,row.exerciseId)},
+      openSession ? h("button",{type:"button","data-progress-link":JSON.stringify(["row",row.sessionId,row.exerciseId]),onClick:e=>openSession(row.sessionId,row.exerciseId,null,e.currentTarget)},
         [sourceLabel(row),row.machine].filter(Boolean).join(" · ")) :
         [`${row.date} · #${row.number}`,row.machine].filter(Boolean).join(" · "),
-      h("div", {}, row.metrics.map(metric => h("div", {}, `${term(metric.label)} · ${formatValue(metric.value, metric.unit, metric.basis)}`)),
+      h("div", {}, (row.charts ?? row.metrics).map(metric => h("div", {}, [term(metric.label),metric.context,
+        formatValue(metric.value, metric.unit, metric.basis)].filter(Boolean).join(" · "))),
+        row.attempts?.filter(({set,quality})=>!quality.eligible || set.elapsedS!=null || set.distanceCm!=null || set.strictReps!=null)
+          .map(({set,quality})=>rawAttempt(row,set,quality,openSession)),
         row.issue && h("small", { className: "muted" }, term(row.issue)))
     ]))
   ];
@@ -280,25 +361,32 @@ function exerciseSection(exercises, openSession) {
   const output = h("div", {}, exercises.length ? exerciseCharts(exercises[0],openSession)
     : h("p", { className: "muted" }, t("Finish a workout to see exercise trends.", "完成一次训练后即可查看动作趋势。")));
   const selector = exercises.length ? h("label", { className: "field" }, t("Exercise", "动作"), h("select", {
-    onChange: event => output.replaceChildren(...exerciseCharts(exercises[Number(event.target.value)],openSession).flat().filter(Boolean))
+    "data-progress-filter":"exercise",onChange: event => output.replaceChildren(...exerciseCharts(exercises[Number(event.target.value)],openSession).flat().filter(Boolean))
   }, exercises.map(({ name }, index) => h("option", { value: String(index) }, term(name))))) : null;
   return h("section", { className: "card" }, h("h2", {}, t("Exercise trends", "动作趋势")), selector,
     openSession && exercises.length > 0 && h("p",{className:"muted"},t("Select a chart point or recorded workout to see its sets.","点选图表上的记录点或训练记录，查看对应的各组。")),output);
 }
 
-function testsSection(tests, standard) {
-  const names = new Set(tests.map(test => test.name));
-  const charts = [...names].map(name => {
-    const rows = tests.filter(test => test.name === name);
-    return chart(name, rows[0].unit, null, rows);
-  });
+function testsSection(tests, standard, openSession) {
+  const sources=new Map();
+  for (const test of tests) {
+    // Older independent summaries lack attempt identity or protocol. Keep their recorded score in the table.
+    if (!test.sessionId || test.unit==="s" && !test.distanceM) continue;
+    const protocol=JSON.stringify([test.kind,test.distanceM,test.venue]);
+    const rows=sources.get(protocol) ?? [];
+    rows.push({...test,protocol,sourceLabel:[test.date,"#"+test.number,test.ordinal && t("Attempt "+test.ordinal,"第 "+test.ordinal+" 次")].filter(Boolean).join(" · ")});
+    sources.set(protocol,rows);
+  }
+  const charts=[...sources.values()].map(rows=>chart(rows[0].name,rows[0].unit,null,rows,term(rows[0].venue),openSession));
   return h("section", { className: "card" }, h("h2", {}, t("Fitness tests", "体能测试")),
     tests.length ? [
       standard && h("p", { className: "muted" }, `${t("Score standard", "评分标准")} · ${term(standard)}`),
       charts,
       dataTable(t("Fitness test results", "体能测试成绩"), [t("Date", "日期"), t("Result", "成绩"), ...(standard ? [t("Score", "分数")] : [])],
         tests.map(test => [
-          test.date, `${term(test.name)} · ${formatValue(test.value, test.unit)}`,
+          test.sessionId && openSession ? h("button",{type:"button","data-progress-link":JSON.stringify(["test",test.sessionId,test.kind]),
+            onClick:e=>openSession(test.sessionId,test.exerciseId,test.ordinal,e.currentTarget)},test.date+" · #"+test.number) : test.date,
+          [term(test.name),test.venue && term(test.venue),formatValue(test.value, test.unit)].filter(Boolean).join(" · "),
           ...(standard ? [test.score == null ? term(test.grade ?? "Not scored") : `${test.score} · ${term(test.grade)}`] : [])
         ]))
     ] : h("p", { className: "muted" }, t("No tests recorded yet.", "暂未记录体能测试。")));
@@ -306,45 +394,59 @@ function testsSection(tests, standard) {
 
 const exercisesByName = new Map(exerciseCatalog({}).map(exercise => [exercise.name,exercise.id]));
 
+function loadClassifier(state) {
+  const catalogue=exerciseCatalog(state);
+  const byId=new Map(catalogue.map(item=>[item.id,item]));
+  const byName=new Map(catalogue.map(item=>[item.name,item]));
+  return (plan,set)=>{
+    const name=set.exercise ?? plan.name;
+    const movement=set.actualCatalogId ? byId.get(set.actualCatalogId) :
+      name!==plan.name ? byName.get(name) : byId.get(plan.catalogId ?? plan.variableId) ?? byName.get(name);
+    const quality=classifyResult(variationPlan(plan,set.actualCatalogId),set);
+    if (!quality.eligible) return quality;
+    if (!movement || movement.name!==name || plan.catalogKey && !set.actualCatalogId && movement.key!==plan.catalogKey)
+      return excluded("unknown","movement");
+    if (movement.load?.[0]!=="kg") return excluded("unknown","units");
+    if (movement.load[1]==="assistance") return excluded("incomparable","assistance");
+    let model, profile, expectedBasis=movement.load[1];
+    if (["machine setting","cable stack"].includes(expectedBasis)) {
+      const station=stationForExercise(movement.id);
+      const id=set.equipmentSelection?.profileId ?? set.chestPin?.profileId;
+      const profiles=station ? equipmentProfiles(station.id,movement.id) ?? [] : [];
+      profile=id ? profiles.find(p=>p.id===id) : profiles.find(p=>p.model===set.equipmentModel);
+      if (!profile || ["manual","reference"].includes(profile.id) ||
+        set.equipmentModel && profile.model!==set.equipmentModel ||
+        set.chestPin?.profileId && set.chestPin.profileId!==profile.id) return excluded("unknown","model");
+      model=profile.model;
+      expectedBasis=profile.basis;
+    }
+    let efforts;
+    if (supportsSecondStack(profile,movement.id)) {
+      const {value,unit,secondStack}=set.equipmentSelection ?? {};
+      if (!secondStack || value!==secondStack.value || secondStack.unit && secondStack.unit!==unit)
+        return excluded("incomparable","stacks");
+      expectedBasis="per stack";
+      efforts=[{reps:set.reps,load:{value,unit,basis:expectedBasis}}];
+    } else if (movement.kind==="sided") {
+      efforts=["left","right"].map(side=>({...set.sides?.[side],side}));
+    } else efforts=[set];
+    if (efforts.some(e=>!Number.isInteger(e.reps) || e.reps<=0 || !measured(e.load?.value) ||
+        !["kg","lb"].includes(e.load.unit) || e.load.basis!==expectedBasis || (e.status && !closed(e))))
+      return excluded("partial","load");
+    return {...quality,model,movement,name,efforts};
+  };
+}
+
 export function bestComparableSets(state, today = localDate()) {
-  const catalogue = exerciseCatalog(state);
-  const byId = new Map(catalogue.map(item => [item.id,item]));
-  const byName = new Map(catalogue.map(item => [item.name,item]));
+  const compareLoad=loadClassifier(state);
   const groups = new Map();
   for (const session of state.sessions) {
     if (session.status !== "finished" || session.trainingDate > today) continue;
     const entries = new Map(session.actual.exercises.map(entry => [entry.exerciseId,entry]));
     for (const plan of session.snapshot.exercises) {
       for (const set of entries.get(plan.id)?.sets ?? []) {
-        if (!closed(set) || set.stoppedEarly || set.formBreakFlag || set.valid === false) continue;
-        const name = set.exercise ?? plan.name;
-        const movement = set.actualCatalogId ? byId.get(set.actualCatalogId) :
-          name !== plan.name ? byName.get(name) : byId.get(plan.catalogId ?? plan.variableId) ?? byName.get(name);
-        if (!movement || movement.name !== name || (plan.catalogKey && !set.actualCatalogId && movement.key !== plan.catalogKey) ||
-            movement.load?.[0] !== "kg" || movement.load[1] === "assistance") continue;
-        const machineLoad = ["machine setting","cable stack"].includes(movement.load[1]);
-        let model, profile, expectedBasis = movement.load[1];
-        if (machineLoad) {
-          const station = stationForExercise(movement.id);
-          const id = set.equipmentSelection?.profileId ?? set.chestPin?.profileId;
-          const profiles = equipmentProfiles(station.id,movement.id) ?? [];
-          profile = id ? profiles.find(p=>p.id === id) : profiles.find(p=>p.model === set.equipmentModel);
-          if (!profile || ["manual","reference"].includes(profile.id) ||
-            (set.equipmentModel && profile.model !== set.equipmentModel)) continue;
-          model = profile.model;
-          expectedBasis = profile.basis;
-        }
-        let efforts;
-        if (supportsSecondStack(profile,movement.id)) {
-          const {value,unit,secondStack} = set.equipmentSelection ?? {};
-          if (!secondStack || value !== secondStack.value) continue;
-          expectedBasis = "per stack";
-          efforts = [{reps:set.reps,load:{value,unit,basis:expectedBasis}}];
-        } else if (movement.kind === "sided") {
-          efforts = ["left","right"].map(side => ({...set.sides?.[side],side}));
-        } else efforts = [set];
-        if (efforts.some(e => !Number.isInteger(e.reps) || e.reps <= 0 || !measured(e.load?.value) ||
-          !["kg","lb"].includes(e.load.unit) || e.load.basis !== expectedBasis || (e.status && !closed(e)))) continue;
+        const {eligible,name,movement,model,efforts}=compareLoad(plan,set);
+        if (!eligible) continue;
         for (const {reps,load,side} of efforts) {
           const {unit,basis,value} = load;
           const key = JSON.stringify([movement.key ?? movement.id,reps,unit,basis,model,side]);
@@ -368,7 +470,8 @@ function bestSetSection(state, openSession) {
       const side = row.side === "left" ? t("Left","左侧") : row.side === "right" ? t("Right","右侧") : null;
       return h("details",{},h("summary",{},[t(row.reps+" reps",row.reps+" 次"),formatValue(row.value,row.unit,row.basis),
         side,row.model,row.sources.length > 1 && t(row.sources.length+" tied sets",row.sources.length+" 组并列")].filter(Boolean).join(" · ")),
-        row.sources.map(source=>h("button",{type:"button",onClick:()=>openSession(source.sessionId,source.exerciseId,source.ordinal)},
+        row.sources.map(source=>h("button",{type:"button","data-progress-link":JSON.stringify(["best",source.sessionId,source.exerciseId,source.ordinal,row.side]),
+          onClick:e=>openSession(source.sessionId,source.exerciseId,source.ordinal,e.currentTarget)},
           [source.date,"#"+source.number,t("Set "+source.ordinal,"第 "+source.ordinal+" 组")].join(" · "))));
     }));
   }
@@ -376,7 +479,7 @@ function bestSetSection(state, openSession) {
   return h("section",{className:"card","data-best-sets":""},h("h2",{},t("Best comparable sets","可比较的最佳训练组")),
     h("p",{className:"muted"},t("Highest recorded load for the same movement, reps, unit and load basis. A changed weight or exercise counts when its reps and load were recorded. Early stops and incomplete sets are excluded. Machine comparisons use the same known model, dual cables use equal stack settings, and left and right are separate.",
       "比较相同动作、次数、单位和重量基准下的最高实测重量。更换重量或动作后，已记录次数和重量的组也计入。提前结束或数据不完整的组除外。器械按相同已知型号比较，双塔仅比较两侧配重相同的记录，左右侧分别比较。")),
-    names.length ? h("label",{className:"field"},t("Compare sets for","选择比较动作"),h("select",{onChange:e=>display(e.target.value)},
+    names.length ? h("label",{className:"field"},t("Compare sets for","选择比较动作"),h("select",{"data-progress-filter":"best",onChange:e=>display(e.target.value)},
       names.map(name=>h("option",{value:name},term(name))))) : h("p",{},t("No comparable sets recorded yet.","尚无可比较的训练组。")),output);
 }
 
@@ -394,9 +497,13 @@ export function muscleSetCounts(sessions, today = localDate()) {
           : plan.catalogId ?? plan.variableId ?? exercisesByName.get(plan.name));
         const profile = MUSCLE_PROFILES[id];
         if (!profile) continue;
-        const partial = set.stoppedEarly || set.sides && !(set.sides.left?.reps > 0 && set.sides.right?.reps > 0);
+        const oneSided = !!set.sides && !(set.sides.left?.reps > 0 && set.sides.right?.reps > 0);
+        const partial = set.stoppedEarly || oneSided;
         for (const muscle of profile.primary) {
-          const row = groups.get(muscle) ?? {muscle,sets:0,partial:0,sessions:new Map()};
+          const row = groups.get(muscle) ?? {muscle,sets:0,partial:0,early:0,oneSided:0,sessions:new Map(),sources:[]};
+          if (set.stoppedEarly) row.early++;
+          if (oneSided) row.oneSided++;
+          row.sources.push({session,plan,set});
           if (partial) row.partial++;
           else row.sets++;
           row.sessions.set(session.id,session);
@@ -411,27 +518,33 @@ export function muscleSetCounts(sessions, today = localDate()) {
 function muscleSection(state, openSession) {
   const groups = muscleSetCounts(state.sessions);
   return h("section",{className:"card"},h("h2",{},t("Sets by muscle group","各肌群训练组数")),
-    h("p",{className:"muted"},t("Last 7 days. Each strength set with recorded reps or hold time counts toward each primary muscle. Early stops and one-sided entries are listed as partial.",
-      "过去 7 天。按实际次数或保持时间，将力量训练组计入各主要肌群。提前结束或仅记录单侧的组单独列出。")),
+    h("p",{className:"muted"},t("Last 7 days. A strength set can count toward several primary muscles. Early stops and one-sided sets are shown separately.",
+      "过去 7 天。一组力量训练可计入多个主要肌群，提前结束或仅记录单侧的组单独列出。")),
     groups.length ? groups.map(row => h("details",{},h("summary",{},t(...MUSCLES[row.muscle].name) + " · " +
       t(row.sets+" sets",row.sets+" 组") + (row.partial ? t(" · "+row.partial+" partial"," · 部分完成 "+row.partial+" 组") : "")),
-      [...row.sessions.values()].map(session => h("button",{type:"button",onClick:() => openSession(session.id)},
-        session.trainingDate + " · #" + session.number + " · " + (session.snapshot.workout?.name ?? term(session.day))))))
+      row.early>0 && h("p",{},t(row.early+" stopped early",row.early+" 组提前结束")),
+      row.oneSided>0 && h("p",{},t(row.oneSided+" one-sided",row.oneSided+" 组单侧")),
+      row.sources.map(({session,plan,set}) => h("button",{type:"button",
+        "data-progress-link":JSON.stringify(["muscle",row.muscle,session.id,plan.id,set.ordinal]),
+        onClick:e=>openSession(session.id,plan.id,set.ordinal,e.currentTarget)},
+        [session.trainingDate,"#"+session.number,term(set.exercise ?? plan.name),t("Set "+set.ordinal,"第 "+set.ordinal+" 组")].join(" · ")))))
       : h("p",{},t("No mapped strength sets recorded in this period.","这段时间未记录有肌群资料的力量训练组。")));
 }
 
 export function renderProgress(state, openSession) {
-  const { consistency, exercises, tests } = summarizeProgress(state);
+  const { consistency, exercises, tests, activity } = summarizeProgress(state);
   return h("div", {}, h("h1", {}, t("Progress", "训练进展")),
     h("section", { className: "card" }, h("h2", {}, t("Consistency", "训练规律")),
       h("ul", {}, [
         t(`${consistency.thisWeek} training days this week`, `本周已训练 ${consistency.thisWeek} 天`),
         t(`${consistency.streak} consecutive weeks with training`, `已连续训练 ${consistency.streak} 周`),
         t(`${consistency.last28Days} training days in the last 28 days`, `过去 28 天共训练 ${consistency.last28Days} 天`),
-        t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`)
+        t(`${consistency.totalFinished} finished workouts`, `已完成 ${consistency.totalFinished} 次训练`),
+        t(`${activity.linked} linked calendar completions · ${activity.trainingDates} training dates`,`关联日历完成 ${activity.linked} 次 · 共 ${activity.trainingDates} 个训练日`),
+        t(`${activity.withWork} workouts with recorded work · ${activity.empty} closed without measured work`,`已记录实际训练量 ${activity.withWork} 次 · 无测量数据 ${activity.empty} 次`)
       ].map(text => h("li", {}, text)))),
     isBetterEdition() && muscleSection(state,openSession),
     isBetterEdition() && bestSetSection(state,openSession),
     exerciseSection(exercises,isBetterEdition() ? openSession : undefined),
-    testsSection(tests, state.settings.selectedScoreStandard));
+    testsSection(tests, state.settings.selectedScoreStandard,isBetterEdition() ? openSession : null));
 }

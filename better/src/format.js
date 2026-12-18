@@ -110,7 +110,7 @@ function contextLines(session, language) {
     `${t("Bodyweight", "体重", language)} — ${measure(actual.bodyweightKg, "kg", undefined, language)}`
   ];
   for (const report of context.openPainReports ?? []) {
-    if (report.settledDate) continue;
+    if (report.settledDate || report.supersededAt) continue;
     lines.push(t(`Open pain report: ${report.location || "location not recorded"} since session #${report.sourceNumber} (${report.sourceDate}), not marked settled`,
       `尚未标记为缓解的疼痛：${report.location || "部位未记录"}，始于第 ${report.sourceNumber} 次训练（${report.sourceDate}）`, language));
   }

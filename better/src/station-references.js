@@ -8,6 +8,8 @@ export function stationReferenceControls(catalogId, actions) {
   const similar = h("button", {type:"button", "data-action":"similar-workouts",
     onClick:() => showSimilarWorkouts(catalogId, {
       onChoose:actions.swapRemaining,
+      preview:actions.previewSwap,
+      canChoose:actions.previewSwap,
       actionLabel:t("Use for remaining sets", "在剩余组中使用")
     })}, t("Similar workouts", "相似动作"));
   return catalogId === "chest-press" ? [similar, chestHowTo()] : [similar];

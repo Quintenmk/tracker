@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { activeLanguage, t } from "./i18n.js";
 import { effortName, exerciseName, recordedSamples, runLines, setLine } from "./format.js";
+import { effectiveExercise } from "./exercise-swaps.js";
 import { stationForExercise } from "./gym-layout.js";
 import { equipmentSceneSetup } from "./equipment-selection.js";
 import { exerciseCatalog } from "./programs.js";
@@ -46,15 +47,17 @@ export function replaySteps(session, language = activeLanguage()) {
     const extra = sets.filter(set => !matches.includes(set));
     for (const [index,result] of [...matches,...extra].entries()) {
       const ordinal = slots[index]?.ordinal ?? result.ordinal;
-      const station = stationForExercise(plan,result);
-      const title = exerciseName(plan,language);
-      const pose = savedPose(plan,entry,result,station);
+      const slot=slots[index];
+      const performed=slot?.id ? effectiveExercise(session,plan,slot.id) : plan;
+      const station = stationForExercise(performed,result);
+      const title = exerciseName(result?.exercise ? {...performed,name:result.exercise} : performed,language);
+      const pose = savedPose(performed,entry,result,station);
       if (station.id === "treadmill") pose.effortLabel = effortName(plan,ordinal,language);
       // Playback shows the recorded equipment settings. No simulated reps.
       pose.route = "replay";
       pose.motionCue = null;
       const samples = result?.plannedSetId ? recordedSamples(session.actual,result.plannedSetId,true) : [];
-      steps.push({title, label:title + " · " + effortName(plan,ordinal,language), station, pose,
+      steps.push({title, plannedId:plan.id, label:title + " · " + effortName(plan,ordinal,language), station, pose,
         detail:setLine(ordinal,result,plan,entry,true,language,samples)});
     }
   }

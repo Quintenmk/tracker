@@ -1,3 +1,4 @@
+import { classifyResult } from "./result-quality.js";
 import { compareSessions } from "./chronology.js";
 import { requireClear } from "./pending-sets.js";
 import {
@@ -491,33 +492,29 @@ function sessionDecisions(session, prior, painReports) {
 }
 
 function measuredTest(row, date) {
-  if (!row || !TESTS[row.kind] || row.valid === false || !completed(row)) return null;
+  if (!row || !TESTS[row.kind]) return null;
   const {kind} = row;
-  let value;
-  if (kind === "run-1000m") {
-    if (row.distanceM !== 1000 || (row.venue !== "track" && !(row.venue === "treadmill" && row.inclinePct === 1))) return null;
-    value = row.elapsedS;
-  } else if (kind === "pull-ups") {
-    value = row.strictReps;
-    if (!Number.isInteger(value) || value < 0) return null;
-  } else if (kind === "long-jump") value = row.distanceCm;
-  else {
-    if (row.venue !== "track") return null;
-    value = row.elapsedS;
-  }
-  if (!numeric(value) || (kind !== "pull-ups" && value <= 0)) return null;
+  const quality=classifyResult({kind:"fitness-test",testKind:kind}, row);
+  if (!quality.eligible) return null;
+  const value = kind==="pull-ups" ? row.strictReps : kind==="long-jump" ? row.distanceCm : row.elapsedS;
+  if (!numeric(value)) return null;
   return {kind, name: TESTS[kind].name, date: row.date ?? date, value, unit: TESTS[kind].unit};
 }
 
-function testResults(session) {
+function testResults(session,includeSource=false) {
   const run = session.actual.run.segments?.find((row) => row.plannedSegmentId === "test-1000m");
   const ordered = session.snapshot.exercises.filter(plan => plan.kind === "fitness-test").flatMap(plan =>
     (session.actual.exercises.find(entry => entry.exerciseId === plan.id)?.sets ?? []).map(set => ({
       ...set, kind: plan.testKind, strictReps: set.strictReps ?? set.reps,
-      valid: plan.testKind === "sprint-50m" && set.distanceM !== 50 ? false : set.valid,
+      valid: classifyResult(plan,set).eligible, exerciseId:plan.id,
     })));
   const rows = [...session.actual.tests, ...ordered, ...(run ? [{...run, kind: "run-1000m"}] : [])];
-  const valid = rows.map((row) => measuredTest(row, session.trainingDate)).filter(Boolean);
+  const valid = rows.flatMap(row=>{
+    const measured=measuredTest(row,session.trainingDate);
+    if (!measured) return [];
+    return [includeSource ? {...measured,sessionId:session.id,number:session.number,exerciseId:row.exerciseId,
+      ordinal:row.ordinal,venue:row.venue,distanceM:row.distanceM} : measured];
+  });
   return Object.keys(TESTS).flatMap((kind) => {
     const attempts = valid.filter((row) => row.kind === kind);
     if (!attempts.length) return [];
@@ -527,9 +524,9 @@ function testResults(session) {
   });
 }
 
-export function listTestResults(state, active = null) {
+export function listTestResults(state, active = null, includeSource=false) {
   const sessions = active ? [...state.sessions.filter(({id}) => id !== active.id), active] : [...state.sessions];
-  const results = [...state.baselineTests, ...sessions.sort(compareSessions).flatMap(testResults)]
+  const results = [...state.baselineTests, ...sessions.sort(compareSessions).flatMap(session=>testResults(session,includeSource))]
     .sort((a, b) => a.date.localeCompare(b.date));
   if (!state.settings.selectedScoreStandard) return results;
   const kinds = Object.keys(TESTS);
@@ -584,7 +581,7 @@ export function recordTestAttempts(state, rows, now = new Date()) {
 }
 
 function painIntersects(reports, startDate, endDate) {
-  return reports.some((report) => openLowerLegPain(report) && report.sourceDate <= endDate
+  return reports.some((report) => !report.supersededAt && openLowerLegPain(report) && report.sourceDate <= endDate
     && (!report.settledDate || report.settledDate >= startDate));
 }
 
@@ -601,7 +598,7 @@ function speedAtWeekClose(state, sessions, week, now, previous, programId) {
   const speed = targetSpeed(sessions[0]);
   const testWeek = week % 4 === 0;
   const sharedSpeed = numeric(speed) && qualifying.every((session) => targetSpeed(session) === speed);
-  const test = testWeek && sessions.flatMap(testResults).find((row) => row.kind === "run-1000m");
+  const test = testWeek && sessions.flatMap(session=>testResults(session)).find((row) => row.kind === "run-1000m");
   const snapshotSpeed = variable(sessions.at(-1)?.snapshot.variables ?? [], "run-speed");
   const candidate = test && baselineRunSpeed(test.value);
   const previousValue = snapshotSpeed?.value;
@@ -811,9 +808,19 @@ export function declineSuggestion(state, id, now = new Date()) {
   return true;
 }
 
+export const activeReport = report => Boolean(report && !report.settledDate && !report.supersededAt);
+const painLocation = pain => pain.location?.trim() || "Location not recorded";
+export function linkedPainIssues(state, session) {
+  const events = [...(session.revisions ?? []),session].map(row=>row.actual.pain).filter(pain=>pain.reported===true);
+  const locations = new Set(events.map(pain=>painLocation(pain).toLowerCase()));
+  return state.painReports.filter(report => activeReport(report) && report.sourceSessionId === session.id
+    && report.sourceNumber === session.number && report.sourceDate === session.trainingDate
+    && locations.has(report.location.trim().toLowerCase()));
+}
+
 export function settlePain(state, id, date, now = new Date()) {
   const report = state.painReports.find((item) => item.id === id);
-  if (!report || report.settledDate) return false;
+  if (!activeReport(report)) return false;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))
     || new Date(date).toISOString().slice(0, 10) !== date || date < report.sourceDate || date > localDate(now)) {
     throw new RangeError("Choose a settlement date between the report and today.");
@@ -824,9 +831,9 @@ export function settlePain(state, id, date, now = new Date()) {
 
 function recordPain(state, session) {
   const pain = session.actual.pain;
-  const location = pain.location?.trim() || "Location not recorded";
+  const location = painLocation(pain);
   if (pain.reported !== true
-    || state.painReports.some((report) => !report.settledDate && report.location.toLowerCase() === location.toLowerCase())) return;
+    || state.painReports.some((report) => activeReport(report) && report.location.toLowerCase() === location.toLowerCase())) return;
   const priorReports = state.painReports.filter(({sourceSessionId}) => sourceSessionId === session.id).length;
   state.painReports.push({
     id: `${session.id}-pain${priorReports ? `-${priorReports + 1}` : ""}`, location, sourceSessionId: session.id,
@@ -843,9 +850,9 @@ export function reconsiderSession(state, session, before, now = new Date()) {
     || JSON.stringify(before.actual.run) !== JSON.stringify(session.actual.run)
     || (session.snapshot.workout && JSON.stringify(before.actual.exercises) !== JSON.stringify(session.actual.exercises));
   if (painChanged) {
-    recordPain(state, session);
-    session.close.context.openPainReports = structuredClone(state.painReports.filter(({settledDate, sourceDate}) =>
-      !settledDate && sourceDate <= session.trainingDate));
+    // Corrections change the event. Only an explicit supersession can remove a link.
+    session.close.context.openPainReports = (session.close.context.openPainReports ?? []).filter(report =>
+      !state.painReports.some(item => item.id === report.id && item.supersededAt));
   }
   if (testsChanged) session.close.context.latestTests = structuredClone(latestTestResults(state, session));
   if (session.snapshot.workout) return;
@@ -868,8 +875,8 @@ export function reconsiderSession(state, session, before, now = new Date()) {
   evaluateClosedWeeks(state, now);
 }
 
-export function buildSessionClose(state, session) {
-  if (session.snapshot.workout) return closeNamedWorkout(state, session);
+export function buildSessionClose(state, session, {historyOnly=false}={}) {
+  if (session.snapshot.workout) return closeNamedWorkout(state, session, historyOnly);
   const programId = sessionProgram(session);
   const settings = getProgramSettings(state, programId);
   const prior = state.sessions.filter((entry) => sessionProgram(entry) === programId
@@ -888,8 +895,8 @@ export function buildSessionClose(state, session) {
   const previousClosedWeek = state.weekDecisions.filter((decision) => decision.week < week
     && (decision.programId ?? DEFAULT_PROGRAM_ID) === programId)
     .sort((a, b) => a.week - b.week).at(-1);
-  recordPain(state, session);
-  const openPainReports = state.painReports.filter((report) => !report.settledDate);
+  if (!historyOnly) recordPain(state, session);
+  const openPainReports = historyOnly ? [] : state.painReports.filter(activeReport);
   const {recommendations, blockedRules} = sessionDecisions(session, prior, state.painReports);
   const hasRuns = programId === DEFAULT_PROGRAM_ID || session.snapshot.program.runEnabled;
   const weeklyRun = {week, anchorDate: anchor, statusAtClose: "pending"};
@@ -906,16 +913,16 @@ export function buildSessionClose(state, session) {
   });
 }
 
-function closeNamedWorkout(state, session) {
+function closeNamedWorkout(state, session, historyOnly) {
   const previous = state.sessions.filter(entry => entry.snapshot.workout?.id === session.snapshot.workout.id
     && compareSessions(entry, session) < 0).sort(compareSessions).at(-1);
-  recordPain(state, session);
+  if (!historyOnly) recordPain(state, session);
   return structuredClone({
     variables: session.snapshot.variables, recommendations: [], blockedRules: [], earlierSuggestions: [], displayedVariableIds: [],
     previousSession: previousSessionView(previous),
     context: {
       latestTests: latestTestResults(state, session), selectedScoreStandard: state.settings.selectedScoreStandard,
-      openPainReports: state.painReports.filter(report => !report.settledDate),
+      openPainReports: historyOnly ? [] : state.painReports.filter(activeReport),
     },
   });
 }
@@ -931,6 +938,7 @@ export function finishSession(state, now = new Date()) {
     delete session.ui.liveEffort;
     if (Object.keys(session.ui.setVariations ?? {}).length) session.setVariations = {...session.ui.setVariations};
     delete session.ui.setVariations;
+    delete session.ui.swapUndo;
     if (!Object.keys(session.ui).length) delete session.ui;
   }
   session.status = "finished";

@@ -378,6 +378,10 @@ body { background: #222929; }
 .floor-list summary { color:#eee9dd; }
 .floor-list .floor-choice { margin:.25rem 0; }
 .floor-similar { margin:.15rem 0; }
+.floor-other summary { min-height:48px; padding:.75rem .25rem; cursor:pointer; }
+.floor-other button { width:100%; margin:.2rem 0; }
+.swap-terms { display:grid; gap:.2rem; margin-block:.25rem; overflow-wrap:anywhere; }
+.floor-similar .swap-terms strong { color:#ffce91; }
 .floor-similar summary,.overview-exercise summary,.overview-slot summary { min-height:48px; padding:.75rem .25rem; cursor:pointer; }
 .floor-similar[open] { max-height:min(35dvh,18rem); overflow:auto; }
 .floor-similar .floor-choice { display:grid; justify-content:start; gap:.15rem; margin:.25rem 0;

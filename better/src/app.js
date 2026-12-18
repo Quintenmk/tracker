@@ -5,7 +5,7 @@ import { observeInputs, pendingInput, showPending } from "./save-recovery.js";
 import { openDatabase, readState, StaleStateError, writeDraft, writeState, readForRecovery } from "./db.js";
 import {
   createState, discardActiveSession, finishSession, pauseSession, removePausedSession, resumeSession,
-  SCORE_STANDARD, settlePain, startNamedSession
+  SCORE_STANDARD, activeReport, settlePain, startNamedSession
 } from "./model.js";
 import { listWorkouts, removeWorkout } from "./workouts.js";
 import { closeWorkoutEditor, editWorkoutTemplate, renderWorkoutEditor } from "./workout-ui.js";
@@ -14,7 +14,7 @@ import { renderLogger } from "./logger.js";
 import { sessionOverview } from "./session-overview.js";
 import { renderCoachHandoff } from "./coach-handoff.js";
 import { renderTrainingCalendar, openScheduledWorkout } from "./training-calendar.js";
-import { effectiveExercise, lastVariationSession } from "./exercise-swaps.js";
+import { canUndoSwap, effectiveExercise, lastVariationSession } from "./exercise-swaps.js";
 import { gymScene } from "./gym-scene.js";
 import { renderGymGuide } from "./gym-guide.js";
 import { renderGymReplay } from "./gym-replay.js";
@@ -22,15 +22,15 @@ import { equipmentSceneSetup, isDualCableSetup } from "./equipment-selection.js"
 import { GYM_ROOMS, GYM_STATIONS } from "./gym-layout.js";
 import { CHEST_STACK_IDS, chestStackProfile, chestStackWeights, chestSetState, chestWeightValue, isChestPress, snapshotChestStack, chooseChestStack } from "./chest-press.js";
 import {
-  completeMeasuredResult, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
+  completeMeasuredResult, painText, formatClaude, formatClaudeExercise, formatHistory, historyHeadings, isMeasuredBlock, setLine
 } from "./format.js";
 import { renderProgress } from "./progress.js";
 import {
-  addFinishedFromBackup, decodeBackup, editSession, encodeBackup, encodeRecoveryCopy, encodeWorkoutTransfer, importWorkoutTransfer, inspectBackup,
+  addFinishedFromBackup, decodeBackup, editSession, encodeBackup, encodeRecoveryCopy, encodeWorkoutTransfer, importWorkoutTransfer, inspectWorkoutTransfer, inspectBackup,
   inspectFinishedAdditions, replaceState, resetState
 } from "./records.js";
 import { primeTimerAudio, stopWatchingTimer, watchTimer } from "./timer.js";
-import { renderHistoricalEditor, renderHistorySets, workoutHistory } from "./history.js";
+import { historicalPain, reportSummary, renderHistoricalEditor, renderHistorySets, workoutHistory } from "./history.js";
 import { renderInformation } from "./info.js";
 import { activeGymInventory, renderGymInventory } from "./gym-inventory.js";
 import { readableArchive } from "./workout-archive.js";
@@ -99,6 +99,7 @@ function localDate(date = new Date()) {
 
 function go(next, { preserveScroll = false } = {}) {
   if (next !== "detail") completedSession = null;
+  if (!["detail","edit","replay","coach"].includes(next)) progressOrigin=null;
   if (next !== "settings") { backupCandidate = null; resetStep = 0; }
   if (next !== "home") removePausedId = null;
   if (view === "builder" && next !== "builder") closeWorkoutEditor();
@@ -298,11 +299,12 @@ function changeDraft(change, options) {
   return save(state => {
     if (state.draft?.id !== id || state.draft.transferId !== transferId) throw new PendingSetError();
     change(state.draft);
+    if (state.draft.ui?.swapUndo && !canUndoSwap(state.draft)) delete state.draft.ui.swapUndo;
   }, {...options,draftOnly:true});
 }
 
 function painReports(state) {
-  return state.painReports.filter(report => !report.settledDate).map(report => {
+  return state.painReports.filter(activeReport).map(report => {
     const date = h("input", { type: "date", value: localDate(), max: localDate(), min: report.sourceDate, required: true });
     const controls = h("form", { onSubmit: event => {
       event.preventDefault();
@@ -581,6 +583,27 @@ function review(state) {
 }
 
 let historyFilterId = "";
+let progressOrigin=null;
+function returnToProgress() {
+  const origin=progressOrigin;
+  go("progress");
+  if (!origin) return;
+  for (const [key,label] of origin.filters) {
+    const select=main.querySelector('[data-progress-filter="'+key+'"]');
+    const chosen=[...(select?.options ?? [])].find(option=>option.textContent===label);
+    if (!chosen) continue;
+    select.value=chosen.value;
+    select.dispatchEvent(new Event("change"));
+  }
+  const target=[...main.querySelectorAll("[data-progress-link]")].find(node=>node.dataset.progressLink===origin.link)
+    ?? main.querySelector('[data-progress-filter="'+origin.fallback+'"]');
+  if (target) {
+    const panel=target.closest("details");
+    if (panel) panel.open=true;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"center",inline:"center"});
+  }
+}
 function historyList(state) {
   const history = workoutHistory(state, historyFilterId);
   historyFilterId = history.selectedId;
@@ -664,7 +687,8 @@ function historyDetail(state) {
     }
     downloadFile(file, file.name);
   };
-  return h("div", {}, button(t("Back to History", "返回历史"), () => go("history")),
+  return h("div", {}, progressOrigin && button(t("Back to Progress","返回进度"),returnToProgress),
+    button(t("Back to History", "返回历史"), () => go("history")),
     completedSession === session.id ? h("section", { className: "card hero completion" },
       h("span", { className: "completion-icon", "aria-hidden": "true" }, "✓"),
       h("div", {}, h("h2", {}, t("Workout saved", "训练已保存")), h("p", {}, t("Ready to copy or share.", "现在可以复制或分享。")))) : null,
@@ -685,20 +709,20 @@ function historyDetail(state) {
       !watchMode && button(t("Replay in gym", "在训练场回放"), () => { replayIndex = 0; go("replay"); })),
     h("details", {}, h("summary", {}, t("Workout file", "训练文件")),
       button(t("Send workout file", "发送单次训练文件"), doTransfer)),
-    fallback, showHistoryText(formatHistory(session), session));
+    historicalPain(session,state),fallback, showHistoryText(formatHistory(session), session));
 }
 
 function historyEditor(state) {
   const entry = state.sessions.find(item => item.id === openSessionId);
   if (!entry) return historyList(state);
-  return renderHistoricalEditor(entry, {
+  return renderHistoricalEditor(entry, {state,
     cancel: () => go("detail"),
-    save: (actual, reason) => save(next => {
+    save: (actual, reason, supersedeReportId) => save(next => {
       const current = next.sessions.find(item => item.id === entry.id);
       if (!current || current.revision !== entry.revision) {
         throw new RangeError(t("This workout changed in another tab. Open the latest version to edit it.", "这次训练已在另一标签页修改。请打开最新记录后再编辑。"));
       }
-      editSession(next, entry.id, actual, { reason });
+      editSession(next, entry.id, actual, { reason, supersedeReportId });
     }, { after: () => go("detail") })
   });
 }
@@ -794,7 +818,23 @@ function backupInspection(local, backup) {
       `训练记录：已完成 ${backup.sessions.length} 次，进行中 ${backup.draft ? 1 : 0} 次，已暂停 ${backup.pausedDrafts?.length ?? 0} 次。`)),
     firstDate && h("p",{},t("Training dates","训练日期")+" · "+firstDate+(firstDate===lastDate ? "" : " – "+lastDate)),
     h("p",{},t("Full restore replaces all Tracker data on this device with this file.","完整恢复会将此设备上的全部训练数据替换为此文件中的内容。")),
+    otherChanges.includes("painReports") && h("details",{"data-report-replacement":""},
+      h("summary",{},t("Pain issues on this device after full restore","完整恢复后的本机疼痛记录")+" · "+local.painReports.length+" → "+backup.painReports.length),
+      h("h4",{},t("Current","当前")),local.painReports.map(report=>h("p",{},reportSummary(report))),
+      h("h4",{},t("After restore","恢复后")),backup.painReports.map(report=>h("p",{},reportSummary(report)))),
     sections,otherChanges.length ? h("p",{},t("Other data that will change","其它将更改的数据")+" · "+otherChanges.map(key=>names[key]).join(t(", ","、"))) : null);
+}
+
+function additionPreview(local,session,source) {
+  const events=[...(session.revisions ?? []),session].map(row=>row.actual.pain);
+  const related=source?.painReports.filter(item=>item.sourceSessionId===session.id) ?? [];
+  const locations=new Set(events.filter(event=>event.reported).map(event=>(event.location?.trim() || "Location not recorded").toLowerCase()));
+  const conflicts=local.painReports.filter(report=>locations.has(report.location.trim().toLowerCase()));
+  return h("small",{"data-history-only":""},
+    t("History only. Current issues stay unchanged.","仅添加历史记录。本机当前状态保持不变。"),
+    (locations.size || related.length) && h("span",{}," · "+t("Pain that day","当天疼痛")+" · "+events.map(event=>painText(event)).join(" → ")),
+    related.map(report=>h("span",{}," · "+t("In file","文件中")+" · "+reportSummary(report))),
+    conflicts.map(report=>h("span",{}," · "+t("Same location on this device","本机相同部位")+" · "+reportSummary(report))));
 }
 
 function selectBackupWorkouts(local,backup,apply) {
@@ -817,7 +857,7 @@ function selectBackupWorkouts(local,backup,apply) {
       ...choices.map(row=>h("label",{className:"checkbox-field"},h("input",{type:"checkbox",value:row.id,onChange(event) {
         if (event.target.checked) selected.add(row.id); else selected.delete(row.id);
         submit.disabled=!selected.size;
-      }}),name(row.session),row.requiredPlan && h("small",{},
+      }}),name(row.session),additionPreview(local,row.session,backup),row.requiredPlan && h("small",{},
         t("Also adds an archived plan","同时添加一份已归档计划")+" · "+row.requiredPlan.name))));
     if (choices.length) body.append(submit);
     else body.append(h("p",{},t("No missing finished workouts are available to add.","暂无可添加的缺失训练记录。")));
@@ -919,7 +959,9 @@ function backupPanel() {
 }
 
 function transferPanel() {
-  const file = h("input", { id: "workout-transfer-file", type: "file", accept: ".json,application/json", required: true });
+  const preview=h("div");
+  let reviewed;
+  const file = h("input", { id: "workout-transfer-file", onChange() {reviewed=null;preview.replaceChildren();}, type: "file", accept: ".json,application/json", required: true });
   const notice = h("p", { className: "hint", role: "status" });
   return h("details", { className: "card" },
     h("summary", {}, t("Add a workout from another device", "添加其他设备的训练")),
@@ -935,13 +977,31 @@ function transferPanel() {
         notice.textContent = t("Could not read the workout file.", "无法读取训练文件。");
         return;
       }
+      if (file.files[0] !== selected || !file.isConnected) return;
       let imported;
-      save(state => { imported = importWorkoutTransfer(state, json); }, { refresh: false, after: () => {
+      if (isBetterEdition()) {
+        let session;
+        try { session=inspectWorkoutTransfer(saved.state,json); }
+        catch (error) { notice.textContent=fileIssue(error) || t("Invalid workout file.","训练文件无效。"); return; }
+        if (!session) { notice.textContent=t("This workout is already on this device.","此设备上已存在这次训练。"); return; }
+        if (reviewed?.version !== saved.version || reviewed?.json !== json) {
+          reviewed={version:saved.version,json};
+          preview.replaceChildren(h("p",{},[session.trainingDate,sessionName(session),"#"+session.number+" → #"+saved.state.nextSessionNumber].join(" · ")),
+            additionPreview(saved.state,session));
+          notice.textContent=t("Review this workout and press Add workout again to confirm.","请核对记录并再次按“添加训练”确认。");
+          return;
+        }
+      }
+      const version=saved.version;
+      save(state => {
+        if (saved.version!==version) throw new RangeError(t("Review this workout again.","请重新核对训练记录。"));
+        imported = importWorkoutTransfer(state, json);
+      }, { refresh: false, reconfirm:true, after: () => {
         if (imported) { openSessionId = imported.id; go("detail"); announce(t("Workout added", "已添加训练")); }
         else notice.textContent = t("This workout is already on this device.", "此设备上已存在这次训练。");
       } });
     } },
-    field(t("Choose a workout file", "选择单次训练文件"), file),
+    field(t("Choose a workout file", "选择单次训练文件"), file),preview,
     h("button", { type: "submit" }, t("Add workout", "添加训练")),
     notice));
 }
@@ -1067,7 +1127,9 @@ function show() {
       move(index) { replayIndex = index; show(); main.querySelector("[data-step-title]")?.focus({preventScroll:true}); },
       close() { go("detail"); }
     }),
-    progress: () => renderProgress(state,(id,exerciseId,ordinal) => {
+    progress: () => renderProgress(state,(id,exerciseId,ordinal,target) => {
+      progressOrigin={link:target?.dataset.progressLink,fallback:target?.closest("[data-best-sets]") ? "best" : "exercise",
+        filters:[...main.querySelectorAll("[data-progress-filter]")].map(node=>[node.dataset.progressFilter,node.selectedOptions[0]?.textContent])};
       openSessionId=id;
       go("detail");
       if (exerciseId) {

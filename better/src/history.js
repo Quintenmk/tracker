@@ -1,3 +1,5 @@
+import { classifyResult, comparisonText } from "./result-quality.js";
+import { linkedPainIssues } from "./model.js";
 import { h } from "./dom.js";
 import { newestFirst } from "./chronology.js";
 import { correctPairedEquipment, liveExerciseId, liveKind, liveResultDiffers, reconcileEditedEquipment } from "./live-effort.js";
@@ -5,7 +7,7 @@ import { effectiveExercise, variationPlan } from "./exercise-swaps.js";
 import { renderEquipmentControl } from "./equipment-control.js";
 import { stationForExercise } from "./gym-layout.js";
 import {
-  blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, sessionTargetText, setLine, targetText, testVenueChoices
+  painText, blockFields, blockResultDiffers, chestStackLine, effortName, exerciseName, isMeasuredBlock, recordedSamples, sessionTargetText, setLine, targetText, testVenueChoices
 } from "./format.js";
 import { activeLanguage, isChinese, t } from "./i18n.js";
 import { term } from "./terms.js";
@@ -156,6 +158,8 @@ export function renderHistorySets(session) {
             h("div", {}, h("strong", {}, effortName(plan, ordinal)), " · ",
               slot ? targetText({...plan, setCount: 1}) : isMeasuredBlock(plan) ? t("Extra result", "额外结果") : t("Extra set", "额外组")),
             sessionTargetText(session,plan,slot,true) && h("div", {}, sessionTargetText(session,plan,slot,true)),
+            result && (isMeasuredBlock(plan) || result.stoppedEarly || result.sides) &&
+              h("small",{className:"muted"},comparisonText(classifyResult(variationPlan(plan,result.actualCatalogId),result))),
             h("div", {}, setLine(ordinal, result, plan, entry ?? {}, true, undefined,
               result?.plannedSetId ? recordedSamples(session.actual, result.plannedSetId, true) : []))))));
     }),
@@ -316,9 +320,64 @@ function setEditor(session, original, row) {
   return { view, read };
 }
 
-export function renderHistoricalEditor(session, { save, cancel }) {
+export function reportSummary(report) {
+  const status = report.supersededAt ? t("Corrected","已更正")+" · "+report.supersededAt.slice(0,10)+" · "+report.supersededReason :
+    report.settledDate ? t("Settled","已缓解")+" · "+report.settledDate : t("Open","尚未缓解");
+  return [report.sourceDate,"#"+report.sourceNumber,report.location,status].join(" · ");
+}
+
+export function historicalPain(session, state) {
+  const linked = state.painReports.filter(item=>item.sourceSessionId === session.id);
+  if (!linked.length && !session.actual.pain.reported && !session.revisions?.some(row=>row.actual.pain.reported)) return null;
+  return h("details",{"data-dated-report":""},h("summary",{},t("Pain recorded that day","当天疼痛记录")+" · "+painText(session.actual.pain)),
+    h("p",{},t("Issues linked on this device","本机关联记录")),
+    linked.length ? linked.map(report=>h("p",{},reportSummary(report))) : h("p",{},t("No linked issues","没有关联记录")));
+}
+
+function painEditor(session, state, reason) {
+  const prior = session.actual.pain;
+  const linked = linkedPainIssues(state,session);
+  const answer = h("select",{"data-edit-pain":"",onChange:preview},
+    h("option",{value:"unknown"},missing()),h("option",{value:"yes"},t("Yes","有")),h("option",{value:"no"},t("No","无")));
+  answer.value = prior.reported === true ? "yes" : prior.reported === false ? "no" : "unknown";
+  const location = h("input",{value:prior.reported ? prior.location ?? "" : "", onInput:preview});
+  const issue = h("select",{"data-correct-issue":"",onChange:preview},
+    h("option",{value:""},t("Keep all current issues unchanged","保留当前所有记录的状态")),
+    linked.map(report=>h("option",{value:report.id},t("Correct mistaken issue","更正误报")+" · "+reportSummary(report))));
+  const fieldLocation = field(t("Location that day","当天部位"),location);
+  const fieldIssue = field(t("Current status on this device","本机当前状态"),issue);
+  const summary = h("p",{role:"status"});
+  function read() {
+    const reported = answer.value === "yes" ? true : answer.value === "no" ? false : null;
+    if (reported === (prior.reported ?? null) && (!reported || location.value === (prior.location ?? ""))) return prior;
+    return reported ? {...(prior.reported ? prior : {}), reported, location:location.value.trim() || null} : {reported};
+  }
+  function preview() {
+    const pain = read();
+    const changed = JSON.stringify(pain)!==JSON.stringify(prior);
+    fieldLocation.hidden = !pain.reported;
+    const available = linked.filter(report=>!pain.reported || report.location.toLowerCase() !== (pain.location || "Location not recorded").toLowerCase());
+    for (const option of [...issue.options].slice(1)) option.disabled = !available.some(report=>report.id===option.value);
+    fieldIssue.hidden = !changed || !available.length;
+    if (fieldIssue.hidden || issue.selectedOptions[0]?.disabled) issue.value="";
+    reason.required = changed;
+    reason.setCustomValidity(changed && !reason.value.trim() ? t("Give a reason for this correction.","请填写更正原因。") : "");
+    summary.textContent = changed ? [painText(prior)+" → "+painText(pain),
+      issue.value ? t("The selected issue will be marked as a mistaken report.","所选记录将标为误报。") :
+        t("Current issues stay unchanged.","当前状态保持不变。"),
+      t("A reason is required.","需要填写原因。")].join(" · ") : "";
+  }
+  reason.addEventListener("input",preview);
+  preview();
+  return {read, issue, view:h("section",{className:"card"},h("h2",{},t("Pain recorded that day","当天疼痛记录")),
+    h("p",{},t("Original answer","最初记录")+" · "+painText((session.revisions?.[0] ?? session).actual.pain)),
+    field(t("New pain this session","本次新出现的疼痛"),answer),fieldLocation,fieldIssue,summary)};
+}
+
+export function renderHistoricalEditor(session, { save, cancel, state={painReports:[]} }) {
   const edited = structuredClone(session.actual);
   const reason = h("textarea", {rows: 2});
+  const pain = painEditor(session,state,reason);
   const notes = h("textarea", {rows: 3, value: edited.notes ?? ""});
   const exercises = session.snapshot.exercises.map(plan => {
     const entry = edited.exercises.find(item => item.exerciseId === plan.id);
@@ -344,13 +403,15 @@ export function renderHistoricalEditor(session, { save, cancel }) {
       }
     }
     if (notes.value !== (edited.notes ?? "")) edited.notes = notes.value.trim() || null;
-    save(structuredClone(edited), reason.value.trim());
+    edited.pain=pain.read();
+    save(structuredClone(edited), reason.value.trim(),pain.issue.value || null);
   }},
   h("h1", {}, t("Edit workout", "编辑训练")),
   h("p", {className: "muted"}, `${term(session.day)} · ${session.trainingDate} · ${t(`Session #${session.number}`, `第 ${session.number} 次训练`)}`),
   exercises.map(({plan, editors}) => h("section", {className: "card"}, h("h2", {}, term(plan.name)),
     h("p", {className: "muted"}, `${t("Original target", "原始目标")} — ${targetText(plan)}`), editors.map(editor => editor.view))),
-  h("section", {className: "card"}, field(t("Session notes", "训练备注"), notes), field(t("Reason for edit (optional)", "修改原因（选填）"), reason)),
+  pain.view,
+  h("section", {className: "card"}, field(t("Session notes", "训练备注"), notes), field(t("Reason for edit (optional unless correcting pain)", "修改原因（更正疼痛记录时必填）"), reason)),
   h("div", {className: "buttons"},
     h("button", {type: "button", onClick: cancel}, t("Cancel edit", "取消编辑")),
     h("button", {type: "submit", className: "primary"}, t("Save historical edit", "保存修改"))));

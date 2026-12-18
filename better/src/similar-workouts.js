@@ -125,10 +125,35 @@ function sharedMuscles(match) {
 
 // Keep the tap target named for the exercise. Its description is read separately
 // by assistive technology and is visible before a single tap commits the swap.
-export function floorSwapDescription(match, descriptionId, basis) {
+export function swapScope(rows) {
+  const numbers=rows.map(({slot})=>slot.ordinal);
+  const range=numbers.length>1 && numbers.at(-1)-numbers[0]===numbers.length-1
+    ? numbers[0]+"–"+numbers.at(-1) : numbers.join(", ");
+  return t("Use for "+(numbers.length===1?"set ":"sets ")+range+" today","仅本次第 "+range+" 组使用");
+}
+
+export function swapDetails(preview) {
+  const {rows}=preview;
+  const lines=rows.map(({slot,next})=>{
+    const numbers=(min,max)=>min===max ? String(min) : min+"–"+max;
+    const reps=next.reps && numbers(next.reps.min,next.reps.max)+
+      (next.sideUnit ? t(" reps per "+next.sideUnit,next.sideUnit==="arm"?" 次／每臂":" 次／每腿") : t(" reps"," 次"));
+    const rest=next.restS && t("rest ","休息 ")+numbers(next.restS.min,next.restS.max)+t(" s"," 秒");
+    const target=next.target;
+    return {slot,text:[reps,target?.value!=null && target.value+" "+term(target.unit),rest].filter(Boolean).join(" · ")};
+  });
+  const targets=lines.every(line=>line.text===lines[0].text) ? [lines[0].text] :
+    lines.map(({slot,text})=>t("Set ","第 ")+slot.ordinal+t(" · "," 组 · ")+text);
+  return h("span",{className:"swap-terms"},h("strong",{},swapScope(rows)),targets.map(text=>h("small",{},text)),
+    rows.some(row=>row.clearsLoad) && h("small",{},t("The old load, step and machine settings will be cleared.",
+      "将清除原来的重量、增量和器械设置。")));
+}
+
+export function floorSwapDescription(match, descriptionId, basis,preview) {
   const profile = MUSCLE_PROFILES[match.id];
   const supporting = match.sharedSecondary.length ? muscleNames(match.sharedSecondary, true) : t("None listed", "暂无共同记录");
   return h("span", {id:descriptionId, className:"floor-swap-description"},
+    preview && swapDetails(preview),
     h("small", {}, t("Shared primary", "共同主要肌群") + " · " + muscleNames(match.sharedPrimary, true)),
     h("small", {}, t("Shared supporting", "共同辅助肌群") + " · " + supporting),
     h("small", {}, t(...profile.difference)),
@@ -147,25 +172,33 @@ export function floorAlternatives(matches, inventory, renderOption) {
   const groups = new Set(matches.map(({id}) => MUSCLE_PROFILES[id].equipment));
   const where = inventory && h("select", {onChange:refresh},
     h("option", {value:"gym"},inventory.name), h("option", {value:"all"},t("All stations","全部站点")));
+  const places=[...new Set(matches.map(({id})=>stationForExercise(id)))];
+  const station=places.length>1 && h("select",{onChange:refresh},
+    h("option",{value:""},t("Any station","任意站点")),
+    places.map(place=>h("option",{value:place.id},t(place.name,place.zh))));
   const equipment = groups.size > 1 && h("select", {onChange:refresh},
     h("option", {value:""},t("Any equipment","全部器材")),
     Object.entries(equipmentGroups).filter(([id]) => groups.has(id)).map(([id,label]) => h("option",{value:id},t(...label))));
   function refresh() {
-    const filtered = floorMatches(matches,where?.value === "gym" ? inventory.stations : null,equipment?.value);
+    const allowed=where?.value==="gym" ? inventory.stations : null;
+    const filtered=floorMatches(matches,allowed,equipment?.value)
+      .filter(({id})=>!station?.value || stationForExercise(id).id===station.value);
     list.replaceChildren(...filtered.map(renderOption));
     message.hidden = filtered.length > 0;
     message.textContent = filtered.length ? "" : t("No compatible exercises match these filters.","这些筛选条件下没有可替换的动作。");
   }
   refresh();
   return h("details", {className:"floor-similar"}, h("summary", {}, t("Similar exercises","相似动作")),
-    (where || equipment) && h("div",{className:"floor-swap-filters"},
+    (where || equipment || station) && h("div",{className:"floor-swap-filters"},
+      station && h("label",{},t("Station","站点"),station),
       where && h("label",{},t("Stations","站点"),where),
       equipment && h("label",{},t("Equipment","器材"),equipment)),message,list);
 }
 
 // Opening, filtering, comparing, and closing are read-only. Only the explicit
 // action on a candidate invokes the context-specific plan or session callback.
-export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {}) {
+export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose,preview} = {}) {
+  const profile=MUSCLE_PROFILES[id];
   if (!hasMuscleProfile(id)) return;
   const title = h("h2", {id: "similar-workouts-title"}, t("Similar exercises", "相似动作"));
   const content = h("div", {className: "similar-content"});
@@ -208,9 +241,11 @@ export function showSimilarWorkouts(id, {onChoose, actionLabel, canChoose} = {})
       profileCard(match.id, t("Alternative", "备选动作"), true),
       muscleEvidence([...profile.sources, ...other.sources]));
     footer.replaceChildren();
-    if (onChoose) footer.append(button(actionLabel || t("Use this exercise", "使用此动作"), () => {
+    const details=preview?.(match.id);
+    if (details) footer.append(swapDetails(details));
+    if (onChoose && (!preview || details)) footer.append(button(actionLabel || t("Use this exercise", "使用此动作"), () => {
       dialog.close();
-      onChoose(match.id);
+      onChoose(match.id,details?.key);
     }, {className: "primary full"}));
     content.scrollTop = 0;
     back.focus();

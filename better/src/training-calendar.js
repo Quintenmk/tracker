@@ -117,7 +117,10 @@ export function renderTrainingCalendar(state, {date,showDate,save,openWorkout,op
   }
   const dayFormat = new Intl.DateTimeFormat(activeLanguage(),{weekday:"short",day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
   const dateLabel = day => dayFormat.format(dayTime(day));
-  const openButton = session => button(t("View recorded workout","查看训练记录"),() => openHistory(session.id));
+  const openButton = session => [
+    session.actual.pain.reported != null && h("p",{className:"muted"},session.actual.pain.reported
+      ? t("Pain reported that day","当天报告疼痛") : t("No new pain reported that day","当天未报告新疼痛")),
+    button(t("View recorded workout","查看训练记录"),() => openHistory(session.id))];
   const status = session => session.status === "finished" ? t("Finished","已完成") :
     session === state.draft ? t("In progress","进行中") : t("Paused","已暂停");
   function renderSlot({slot,plan,session}) {
